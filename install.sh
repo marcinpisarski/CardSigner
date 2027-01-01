@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 bin="$HOME/.local/bin"
 menu="$HOME/.local/share/kio/servicemenus"
 mkdir -p "$bin" "$menu"
-for f in podpisz-pades podpisz-pades-gui podpisz-pades-podglad; do
+for f in cardsigner podpisz-pades podpisz-pades-gui podpisz-pades-podglad; do
     sed "s|/home/marcin/|$HOME/|g" "bin/$f" > "$bin/$f"
     chmod 755 "$bin/$f"
 done

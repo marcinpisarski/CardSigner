@@ -5,7 +5,6 @@ Actions=podpiszPades;
 X-KDE-Priority=TopLevel
 
 [Desktop Action podpiszPades]
-Name=Sign with qualified certificate (PAdES)
-Name[pl]=Podpisz kwalifikowanie (PAdES)
+Name=CardSigner – Simple PDF Sign
 Icon=document-sign
 Exec=/home/marcin/.local/bin/podpisz-pades-gui %F

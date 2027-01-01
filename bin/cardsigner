@@ -1,0 +1,3 @@
+#!/bin/bash
+# CardSigner w terminalu. Użycie: cardsigner plik.pdf [wynik.pdf]
+exec "$HOME/.local/bin/podpisz-pades-gui" --terminal "$@"

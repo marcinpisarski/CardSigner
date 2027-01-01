@@ -1,14 +1,14 @@
 # CardSigner
 
-W systemie (menu, tytuł okna) program nazywa się **Podpisz kwalifikowanie
-(PAdES)**, a polecenie w terminalu to `podpisz-pades`.
+**CardSigner – Simple PDF Sign.** Polecenie w terminalu to `cardsigner`
+(dawne `podpisz-pades` nadal działa).
 
 Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
 (PAdES: B-B, B-T lub B-LT). Daje okno z podglądem dokumentu, wyborem miejsca
 i treści pieczątki oraz pozycję w menu KDE. Powstał, aby umożliwić
 podpisywanie kwalifikowanym certyfikatem EuroCert.
 
-Wersja 1.5.1, autor: marcinpisarski.
+Wersja 1.6.0, autor: marcinpisarski.
 
 > **Poprawka (patch) OpenSC jest potrzebna tylko dla kart EuroCert** (Atos
 > CardOS V5.3). Bez niej taka karta pokazuje certyfikaty i klucze, ale nie
@@ -145,7 +145,7 @@ Skrypt kopiuje program do `~/.local/bin`, grafiki do
 
 ## Użycie
 
-- menu prawego przycisku na pliku PDF: „Podpisz kwalifikowanie (PAdES)”
+- menu prawego przycisku na pliku PDF: „CardSigner – Simple PDF Sign”
 - terminal: `podpisz-pades plik.pdf [wynik.pdf]`
 
 W oknie można:
@@ -166,10 +166,10 @@ PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 
 ## Tryb terminalowy
 
-    podpisz-pades plik.pdf                 # wynik: plik_podpisany.pdf
-    podpisz-pades plik.pdf wynik.pdf       # własna nazwa wyniku
+    cardsigner plik.pdf                 # wynik: plik_podpisany.pdf
+    cardsigner plik.pdf wynik.pdf       # własna nazwa wyniku
 
-Jeśli powłoka nie znajduje polecenia, użyj `~/.local/bin/podpisz-pades`.
+Jeśli powłoka nie znajduje polecenia, użyj `~/.local/bin/cardsigner`.
 
 Program pyta kolejno o:
 
@@ -192,11 +192,11 @@ Czym różni się od okna:
 
 Język można wymusić dla jednego wywołania:
 
-    PODPISZ_PADES_LANG=en podpisz-pades plik.pdf
+    PODPISZ_PADES_LANG=en cardsigner plik.pdf
 
 Kilka plików po kolei (PIN trzeba podać przy każdym):
 
-    for f in *.pdf; do podpisz-pades "$f" || break; done
+    for f in *.pdf; do cardsigner "$f" || break; done
 
 Kod wyjścia różny od zera oznacza błąd, także błędny PIN. Dzięki `|| break`
 pętla wtedy się zatrzymuje, zamiast pytać o PIN dla kolejnych plików.
