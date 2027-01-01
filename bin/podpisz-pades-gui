@@ -9,22 +9,41 @@ if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
                                                     ["--unlock"]):
     os.execv(PICKER, [PICKER, *sys.argv[1:]])  # okno od razu, bez importu pyHanko
 
+import glob
 import json
 
 
 
+# kolejność szukania: OpenSC z poprawką, potem systemowy (ścieżki różnych
+# dystrybucji: Arch, Fedora/openSUSE, Debian/Ubuntu, budowa własna, NixOS)
+MODULE_PATTERNS = (
+    "~/.local/opensc-eurocert/lib/opensc-pkcs11.so",
+    "/usr/lib/opensc-pkcs11.so",
+    "/usr/lib64/opensc-pkcs11.so",
+    "/usr/lib/*-linux-gnu/opensc-pkcs11.so",
+    "/usr/lib/pkcs11/opensc-pkcs11.so",
+    "/usr/lib64/pkcs11/opensc-pkcs11.so",
+    "/usr/lib/*-linux-gnu/pkcs11/opensc-pkcs11.so",
+    "/usr/local/lib/opensc-pkcs11.so",
+    "/run/current-system/sw/lib/opensc-pkcs11.so",
+)
+
+
 def pkcs11_module():
-    """Moduł karty: wskazany w ustawieniach, OpenSC z poprawką dla kart
-    EuroCert, a gdy jej nie zainstalowano, systemowy OpenSC."""
+    """Moduł karty: wskazany w ustawieniach, a bez wskazania pierwszy
+    znaleziony; None, gdy nie ma żadnego."""
     try:
         with open(os.path.expanduser("~/.config/podpisz-pades.json")) as f:
             chosen = json.load(f).get("pkcs11_module")
     except (OSError, ValueError):
         chosen = None
-    if chosen:
+    if chosen:  # wybór użytkownika nie jest po cichu zastępowany innym
         return os.path.expanduser(chosen)
-    patched = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
-    return patched if os.path.exists(patched) else "/usr/lib/opensc-pkcs11.so"
+    for pattern in MODULE_PATTERNS:
+        found = sorted(glob.glob(os.path.expanduser(pattern)))
+        if found:
+            return found[0]
+    return None
 
 
 LIB = pkcs11_module()
@@ -143,6 +162,10 @@ def list_certificates():
     """Czytniki, karty i certyfikaty. Tylko dane publiczne: bez PIN-u."""
     import pkcs11
     from asn1crypto import x509
+    if not LIB or not os.path.isfile(LIB):
+        raise ValueError(tr("Nie znaleziono biblioteki karty (OpenSC). Zainstaluj "
+                            "pakiet opensc albo wskaż plik w Ustawieniach.")
+                         + (f"\n{LIB}" if LIB else ""))
     readers = []
     for slot in pkcs11.lib(LIB).get_slots():
         if "hotplug" in slot.slot_description.lower():
@@ -177,15 +200,17 @@ def list_certificates():
         except Exception as e:
             reader["error"] = type(e).__name__
     mark_active(readers)
-    return {"readers": readers}
+    return {"readers": readers, "module": LIB}
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--certs"]:
     import time
     try:
         print(json.dumps(list_certificates()))
+    except ValueError as e:
+        print(json.dumps({"error": str(e), "module": LIB}))
     except Exception as e:
-        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+        print(json.dumps({"error": f"{type(e).__name__}: {e}", "module": LIB}))
     sys.exit()
 
 import asyncio
@@ -194,6 +219,7 @@ import getpass
 import urllib.request
 import io
 import socket
+import subprocess
 import struct
 import time
 import warnings
@@ -226,7 +252,19 @@ from pyhanko.pdf_utils.layout import (AxisAlignment, InnerScaling, Margins,
                                       SimpleBoxLayoutRule)
 from pyhanko.sign.pkcs11 import PKCS11Signer, open_pkcs11_session
 
-FONT = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
+def stamp_font():
+    """Noto Sans leży w różnych miejscach zależnie od dystrybucji."""
+    for path in ("/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                 "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                 "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+                 "/usr/share/fonts/truetype/NotoSans-Regular.ttf"):
+        if os.path.isfile(path):
+            return path
+    try:
+        return subprocess.run(["fc-match", "-f", "%{file}", "Noto Sans:style=Regular"],
+                              capture_output=True, text=True).stdout
+    except OSError:
+        return ""
 
 
 
@@ -293,7 +331,7 @@ def stamp_style(cfg, cert, width, height):
                 Margins(picture + 8 if left else 4, 4 if left else picture + 8, 3, 3))
     return TextStampStyle(
         stamp_text=stamp_text(cfg, cert), timestamp_format="%d.%m.%Y %H:%M:%S",
-        text_box_style=TextBoxStyle(font=GlyphAccumulatorFactory(FONT)),
+        text_box_style=TextBoxStyle(font=GlyphAccumulatorFactory(stamp_font())),
         border_width=1 if cfg["border"] else 0, **{"background": None, **extra})
 
 
@@ -695,7 +733,10 @@ def terminal(args):
                 return
         except PdfError:
             break
-    certs = sorted(usable_certificates(), key=lambda tc: tc[1]["expired"])
+    try:
+        certs = sorted(usable_certificates(), key=lambda tc: tc[1]["expired"])
+    except ValueError as e:
+        sys.exit(str(e))
     if not certs:
         sys.exit(tr("Brak certyfikatu: podłącz czytnik z kartą."))
     picked = [(t, c) for t, c in certs if c["active"]]

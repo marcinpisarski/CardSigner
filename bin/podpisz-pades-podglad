@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QMenu, QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.6.2"
+VERSION = "1.7.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -1003,6 +1003,18 @@ class Settings(QDialog):
         scroll.setMinimumHeight(90)
         box.addWidget(scroll, 1)
         cards.setProperty("role", "")
+        box.addWidget(label(tr("Biblioteka karty (moduł PKCS#11)"), "muted"))
+        row = QHBoxLayout()
+        self.module = QLineEdit(load_config().get("pkcs11_module", ""))
+        self.module.setPlaceholderText(tr("automatycznie"))
+        browse = button(tr("Wybierz plik…"))
+        browse.clicked.connect(self.choose_module)
+        row.addWidget(self.module, 1)
+        row.addWidget(browse)
+        box.addLayout(row)
+        self.module_used = label("", "muted", True)
+        self.module_used.setTextFormat(Qt.TextFormat.PlainText)
+        box.addWidget(self.module_used)
         tabs.addTab(cards, tr("Czytnik i certyfikaty"))
 
         cancel = button(tr("Anuluj"))
@@ -1018,7 +1030,17 @@ class Settings(QDialog):
         self.refresh.clicked.connect(self.probe.probe)
         self.probe.start()
 
+    def choose_module(self):
+        start = os.path.dirname(os.path.expanduser(self.module.text().strip())) or "/usr/lib"
+        path = QFileDialog.getOpenFileName(
+            self, tr("Biblioteka karty (moduł PKCS#11)"), start,
+            tr("Biblioteki (*.so*)"))[0]
+        if path:
+            self.module.setText(path)
+
     def show_readers(self, result):
+        used = result.get("module")
+        self.module_used.setText(tr("Teraz używana: {0}").format(used) if used else "")
         while self.certs.count():
             widget = self.certs.takeAt(0).widget()
             widget.hide()
@@ -1629,6 +1651,7 @@ class Picker(QDialog):
             QMessageBox.information(
                 self, "Język / Language",
                 tr("Język zmieni się po ponownym uruchomieniu programu."))
+        save_config(pkcs11_module=dialog.module.text().strip())
         save_config(clean=dialog.clean.isChecked(),
                     level=dialog.level.currentData(), tsa=dialog.tsa.text().strip())
         if self.signed is False:

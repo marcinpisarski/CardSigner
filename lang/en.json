@@ -204,5 +204,11 @@
  "Język zmieni się po ponownym uruchomieniu programu.": "The language changes after you restart the program.",
  "Automatycznie (jak system)": "Automatic (system language)",
  "z {0}": "of {0}",
- "Nie można odróżnić włożonych kart. Zostaw tylko tę, którą chcesz podpisać.": "The inserted cards cannot be told apart. Leave only the one you want to sign with."
+ "Nie można odróżnić włożonych kart. Zostaw tylko tę, którą chcesz podpisać.": "The inserted cards cannot be told apart. Leave only the one you want to sign with.",
+ "Nie znaleziono biblioteki karty (OpenSC). Zainstaluj pakiet opensc albo wskaż plik w Ustawieniach.": "The smart card library (OpenSC) was not found. Install the opensc package or choose the file in Settings.",
+ "Biblioteka karty (moduł PKCS#11)": "Smart card library (PKCS#11 module)",
+ "automatycznie": "automatic",
+ "Wybierz plik…": "Choose file…",
+ "Biblioteki (*.so*)": "Libraries (*.so*)",
+ "Teraz używana: {0}": "Currently used: {0}"
 }

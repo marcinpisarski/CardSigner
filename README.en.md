@@ -10,7 +10,7 @@ B-T or B-LT). It offers a window with a document preview, a choice of stamp
 position and content, and a KDE menu entry. It was written to make signing with
 a EuroCert qualified certificate possible.
 
-Version 1.6.2, author: marcinpisarski.
+Version 1.7.0, author: marcinpisarski.
 
 > **The OpenSC patch is needed only for EuroCert cards** (Atos CardOS V5.3).
 > Without it such a card shows its certificates and keys but not the PIN. The
@@ -77,13 +77,35 @@ by hand will no longer be needed (after checking with the card).
 
 ## Installation
 
-Commands are for Arch Linux and derivatives.
+Only CachyOS (Arch) has been tested. The commands for other distributions have
+not been run; please report if something fails.
 
 ### 1. Packages and the smart card service
+
+Arch, CachyOS, Manjaro:
 
     sudo pacman -S --needed base-devel git pcsclite ccid openssl-3 zlib readline \
         poppler python python-pyqt6 qt6-svg opensc noto-fonts
     sudo systemctl enable --now pcscd.socket
+
+Debian, Ubuntu, Mint (then the same `systemctl` command):
+
+    sudo apt install build-essential git autoconf automake libtool pkg-config \
+        libssl-dev libpcsclite-dev zlib1g-dev libreadline-dev pcscd libccid opensc \
+        poppler-utils python3-venv python3-pyqt6 python3-pyqt6.qtsvg fonts-noto-core
+
+Fedora:
+
+    sudo dnf install gcc make git autoconf automake libtool pkgconf-pkg-config \
+        openssl-devel pcsc-lite pcsc-lite-devel pcsc-lite-ccid zlib-devel \
+        readline-devel opensc poppler-utils python3-pyqt6 qt6-qtsvg \
+        google-noto-sans-fonts
+
+openSUSE:
+
+    sudo zypper install gcc make git autoconf automake libtool pkg-config \
+        libopenssl-devel pcsc-lite pcsc-lite-devel pcsc-ccid zlib-devel \
+        readline-devel opensc poppler-tools python3-PyQt6 noto-sans-fonts
 
 ### 2. Program repository
 
@@ -91,14 +113,14 @@ Commands are for Arch Linux and derivatives.
 
 ### 3. Patched OpenSC (EuroCert cards only)
 
-**Other cards: skip this step.** The program then uses the system OpenSC
-(`/usr/lib/opensc-pkcs11.so`). Another PKCS#11 module can be set in
-`~/.config/podpisz-pades.json`:
-
-    "pkcs11_module": "/path/to/module.so"
+**Other cards: skip this step.** The program finds the system OpenSC.
 
 It is installed into `~/.local/opensc-eurocert`. **The system OpenSC stays
 untouched.** Build it with OpenSSL 3 (compilation fails with OpenSSL 4).
+
+The commands below are for Arch. **On other distributions** whose system
+OpenSSL is version 3, leave out the `export PKG_CONFIG_PATH=...` line and
+`OPENSSL_CFLAGS` and `OPENSSL_LIBS`.
 
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
@@ -139,6 +161,24 @@ A PIN should be listed. An empty list means the patch is not working.
 
 The script copies the program to `~/.local/bin` and the stamp images to
 `~/.local/share/podpisz-pades/grafiki`, and adds the KDE menu entry.
+
+## Which smart card library is used
+
+The program looks for a PKCS#11 module in this order:
+
+1. the file set in **Settings → Reader and certificates → "Smart card library"**
+   (overrides everything; an empty field means automatic),
+2. the patched OpenSC in `~/.local/opensc-eurocert`,
+3. the system OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (also
+   their `pkcs11` subdirectories), `/usr/local/lib`, NixOS.
+
+The same window shows which file is currently used. The setting is stored in
+`~/.config/podpisz-pades.json` as `pkcs11_module`. Only choose libraries from a
+trusted source: the program runs it and passes your PIN to it.
+
+Other programs (Okular, browsers) have their own settings and do not use this
+choice. The right-click menu works in KDE; elsewhere use the terminal or
+`~/.local/bin/podpisz-pades-gui file.pdf`.
 
 ## Usage
 

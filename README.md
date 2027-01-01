@@ -10,7 +10,7 @@ Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
 i treści pieczątki oraz pozycję w menu KDE. Powstał, aby umożliwić
 podpisywanie kwalifikowanym certyfikatem EuroCert.
 
-Wersja 1.6.2, autor: marcinpisarski.
+Wersja 1.7.0, autor: marcinpisarski.
 
 > **Poprawka (patch) OpenSC jest potrzebna tylko dla kart EuroCert** (Atos
 > CardOS V5.3). Bez niej taka karta pokazuje certyfikaty i klucze, ale nie
@@ -84,11 +84,35 @@ przestanie być potrzebne (po sprawdzeniu z kartą).
 
 ## Instalacja
 
+Sprawdzone tylko na CachyOS (Arch). Polecenia dla pozostałych dystrybucji
+nie były uruchamiane; daj znać, jeśli coś nie działa.
+
 ### 1. Pakiety i usługa kart
+
+Arch, CachyOS, Manjaro:
 
     sudo pacman -S --needed base-devel git pcsclite ccid openssl-3 zlib readline \
         poppler python python-pyqt6 qt6-svg opensc noto-fonts
     sudo systemctl enable --now pcscd.socket
+
+Debian, Ubuntu, Mint (potem to samo polecenie `systemctl`):
+
+    sudo apt install build-essential git autoconf automake libtool pkg-config \
+        libssl-dev libpcsclite-dev zlib1g-dev libreadline-dev pcscd libccid opensc \
+        poppler-utils python3-venv python3-pyqt6 python3-pyqt6.qtsvg fonts-noto-core
+
+Fedora:
+
+    sudo dnf install gcc make git autoconf automake libtool pkgconf-pkg-config \
+        openssl-devel pcsc-lite pcsc-lite-devel pcsc-lite-ccid zlib-devel \
+        readline-devel opensc poppler-utils python3-pyqt6 qt6-qtsvg \
+        google-noto-sans-fonts
+
+openSUSE:
+
+    sudo zypper install gcc make git autoconf automake libtool pkg-config \
+        libopenssl-devel pcsc-lite pcsc-lite-devel pcsc-ccid zlib-devel \
+        readline-devel opensc poppler-tools python3-PyQt6 noto-sans-fonts
 
 ### 2. Repozytorium programu
 
@@ -96,14 +120,14 @@ przestanie być potrzebne (po sprawdzeniu z kartą).
 
 ### 3. OpenSC z poprawką (tylko karty EuroCert)
 
-**Inne karty: pomiń ten krok.** Program użyje wtedy systemowego OpenSC
-(`/usr/lib/opensc-pkcs11.so`). Inny moduł PKCS#11 wskażesz w
-`~/.config/podpisz-pades.json`:
-
-    "pkcs11_module": "/ścieżka/do/modułu.so"
+**Inne karty: pomiń ten krok.** Program znajdzie systemowy OpenSC.
 
 Instaluje się w `~/.local/opensc-eurocert`. **Systemowy OpenSC zostaje bez
 zmian.** OpenSC budujemy z OpenSSL 3 (z OpenSSL 4 kompilacja się nie udaje).
+
+Poniższe polecenia są dla Archa. **W innych dystrybucjach**, gdzie systemowy
+OpenSSL to wersja 3, pomiń linię `export PKG_CONFIG_PATH=...` oraz
+`OPENSSL_CFLAGS` i `OPENSSL_LIBS`.
 
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
@@ -144,6 +168,24 @@ Na liście powinien być PIN. Pusta lista oznacza, że poprawka nie działa.
 
 Skrypt kopiuje program do `~/.local/bin`, grafiki do
 `~/.local/share/podpisz-pades/grafiki` i dodaje pozycję w menu KDE.
+
+## Która biblioteka karty jest używana
+
+Program szuka modułu PKCS#11 w tej kolejności:
+
+1. plik wskazany w **Ustawienia → Czytnik i certyfikaty → „Biblioteka karty”**
+   (nadpisuje wszystko; puste pole oznacza wybór automatyczny),
+2. OpenSC z poprawką w `~/.local/opensc-eurocert`,
+3. systemowy OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (także
+   ich podkatalogi `pkcs11`), `/usr/local/lib`, NixOS.
+
+To samo okno pokazuje, który plik jest teraz używany. Ustawienie zapisuje się w
+`~/.config/podpisz-pades.json` jako `pkcs11_module`. Wskazuj tylko biblioteki z
+zaufanego źródła: program ją uruchamia i przekazuje jej PIN.
+
+Inne programy (Okular, przeglądarki) mają własne ustawienia i nie korzystają z
+tego wyboru. Menu prawego przycisku działa w KDE; w innych środowiskach użyj
+terminala lub `~/.local/bin/podpisz-pades-gui plik.pdf`.
 
 ## Użycie
 
