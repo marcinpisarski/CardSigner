@@ -5,7 +5,7 @@ certyfikatem EuroCert na Linuksie**. Daje okno z podglądem dokumentu, wyborem
 miejsca i treści pieczątki oraz pozycję w menu KDE. Podpis ma format
 PAdES-B-B (bez kwalifikowanego znacznika czasu).
 
-Wersja 1.2.0, autor: marcinpisarski.
+Wersja 1.3.0, autor: marcinpisarski.
 
 > **Ważne:** do obsługi karty EuroCert potrzebna jest **poprawka (patch)
 > biblioteki OpenSC**. Bez niej karta pokazuje certyfikaty i klucze, ale nie
@@ -129,12 +129,24 @@ PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 
 ## Karta i certyfikat
 
-Program sam wybiera certyfikat kwalifikowany (niezaprzeczalność) z włożonej
-karty. Gdy takich jest kilka, wskaż jeden w `~/.config/podpisz-pades.json`:
+Gdy jest jeden certyfikat kwalifikowany (niezaprzeczalność), program wybiera
+go sam. Gdy certyfikatów do podpisu jest kilka (na jednej karcie lub w kilku
+czytnikach), w panelu bocznym pojawia się lista wyboru. Okno PIN-u pokazuje
+nazwę, wystawcę i kartę, której PIN trzeba wpisać. Wybór zapamiętuje się w
+`~/.config/podpisz-pades.json`:
 
     "card": {"token": "etykieta karty", "key_id": "identyfikator w hex"}
 
-Numer karty zostaje w tym pliku i nie trafia do repozytorium.
+Numer karty zostaje w tym pliku i nie trafia do repozytorium. W terminalu
+program pyta o numer certyfikatu z listy. Obsługi kilku certyfikatów nie
+sprawdzono na prawdziwych kartach.
+
+## Pliki PDF z hasłem
+
+Program prosi o hasło (to nie jest PIN karty) i pokazuje podgląd. Podpisany
+plik pozostaje zaszyfrowany tym samym hasłem. Hasło nie jest zapisywane; na
+czas pracy okna powstaje odszyfrowana kopia do podglądu w prywatnym katalogu
+tymczasowym, usuwanym po zamknięciu programu.
 
 Plik `pyhanko.yml` jest potrzebny tylko, jeśli chcesz używać narzędzia
 `pyhanko` bez tego programu. Uzupełnij w nim ścieżkę modułu, etykietę karty

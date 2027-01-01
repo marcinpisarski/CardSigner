@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -615,19 +615,38 @@ class CardProbe:
             process.waitForFinished(1000)
 
 
-def card_summary(result):
+def usable_certificates(result):
+    return [{**c, "token": r["token"]} for r in result.get("readers", ())
+            for c in r["certs"] if c.get("usable", c["active"])]
+
+
+def cert_key(cert):
+    return (cert["token"], cert["id"]) if cert else None
+
+
+def pick_certificate(result, wanted):
+    """Wybrany przez użytkownika, a bez wyboru ten domyślny."""
+    certs = usable_certificates(result)
+    for c in certs:
+        if cert_key(c) == wanted:
+            return c
+    return next((c for c in certs if c["active"]), None)
+
+
+def card_summary(result, wanted=None):
     """(stan, tytuł, opis, certyfikat) do paska stanu karty."""
     if "error" in result:
         return "bad", "Nie można sprawdzić czytnika", result["error"], None
     readers = result["readers"]
     if not readers:
         return "bad", "Czytnik nie jest podłączony", "Włóż czytnik z kartą.", None
-    for r in readers:
-        for c in r["certs"]:
-            if c["active"]:
-                if c["expired"]:
-                    return "bad", "Certyfikat wygasł", f"{c['name']} · {c['to']}", c
-                return "ok", "Karta gotowa", f"{c['name']} · ważny do {c['to']}", c
+    c = pick_certificate(result, wanted)
+    if c is not None:
+        if c["expired"]:
+            return "bad", "Certyfikat wygasł", f"{c['name']} · {c['to']}", c
+        return "ok", "Karta gotowa", f"{c['name']} · ważny do {c['to']}", c
+    if usable_certificates(result):
+        return "warn", "Wybierz certyfikat", "Jest ich kilka.", None
     if any(r.get("error") for r in readers):
         return "warn", "Nie można odczytać karty", "Wyjmij ją i włóż ponownie.", None
     if any(r["token"] for r in readers):
@@ -824,6 +843,7 @@ class Settings(QDialog):
     """Wszystkie ustawienia i podgląd certyfikatów w jednym oknie."""
     def __init__(self, parent, ntp, server, suffix, stamp, cert):
         super().__init__(parent)
+        self.selected = cert_key(cert) if cert.get("token") else None
         self.setWindowTitle("Ustawienia")
         body, buttons = dialog_shell(self, "Ustawienia")
 
@@ -897,7 +917,8 @@ class Settings(QDialog):
             lines.append(f"<span style='color:{dot}'>●</span> <b>Czytnik podłączony</b>"
                          f" · {html.escape(r['name'])} · {html.escape(state)}")
             for c in r["certs"]:
-                self.certs.addWidget(self.cert_card(c))
+                chosen = (r["token"], c.get("id")) == self.selected
+                self.certs.addWidget(self.cert_card({**c, "active": chosen}))
         self.reader.setText("<br>".join(lines) or
                             "<span style='color:#B91C1C'>●</span> <b>Czytnik nie jest "
                             "podłączony</b>")
@@ -920,7 +941,7 @@ class Settings(QDialog):
         texts.addWidget(details)
         row.addLayout(texts, 1)
         for text, back, ink in ((("Wygasł", "#FEE2E2", "#991B1B"),) if c["expired"] else ()) + (
-                (("Używany do podpisu", "#CCFBF1", "#115E59"),) if c["active"] else ()):
+                (("Wybrany do podpisu", "#CCFBF1", "#115E59"),) if c["active"] else ()):
             chip = QLabel(text)
             chip.setStyleSheet(f"background:{back}; color:{ink}; border-radius:10px;"
                                "padding:3px 10px; font-size:12px; font-weight:700;")
@@ -982,11 +1003,61 @@ class NoCardDialog(QDialog):
         super().done(code)
 
 
+def secret_field(body, text):
+    widget = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
+    widget.setStyleSheet("font-size:22px; min-height:46px;")
+    field(body, text, widget)
+    return widget
+
+
+class PasswordDialog(QDialog):
+    def __init__(self, parent, name, wrong):
+        super().__init__(parent)
+        self.setWindowTitle("Hasło do pliku")
+        body, buttons = dialog_shell(self, "Plik jest zabezpieczony hasłem")
+        info = label(name, "muted", True)
+        info.setTextFormat(Qt.TextFormat.PlainText)
+        body.addWidget(info)
+        self.password = secret_field(body, "Hasło do pliku PDF (to nie jest PIN karty)")
+        if wrong:
+            message = label("Błędne hasło. Spróbuj ponownie.")
+            message.setStyleSheet("background:#FEF2F2; color:#991B1B; border-radius:10px;"
+                                  "padding:10px 12px;")
+            body.addWidget(message)
+        cancel = button("Anuluj")
+        ok = button("Otwórz", kind="primary")
+        ok.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(ok)
+        self.setFixedWidth(440)
+
+    def ask(self):
+        accepted = self.exec() == QDialog.DialogCode.Accepted
+        password = self.password.text() if accepted else ""
+        self.password.clear()
+        self.deleteLater()
+        return password or None
+
+
 class PinDialog(QDialog):
-    def __init__(self, parent, error=None):
+    def __init__(self, parent, error=None, cert=None):
         super().__init__(parent)
         self.setWindowTitle("PIN do karty")
         body, buttons = dialog_shell(self, "Podaj PIN do karty")
+        if cert:  # od razu widać, którego certyfikatu i karty dotyczy PIN
+            box = frame(role="cert-active")
+            rows = QVBoxLayout(box)
+            rows.setContentsMargins(12, 10, 12, 10)
+            rows.setSpacing(0)
+            for text, role in ((cert["name"], "title"),
+                               (f"{cert['issuer']} · ważny do {cert['to']}", "muted"),
+                               (f"Karta: {cert['token']}", "muted")):
+                row = label(text, role, True)
+                row.setTextFormat(Qt.TextFormat.PlainText)
+                rows.addWidget(row)
+            body.addWidget(box)
         self.pin = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
         self.pin.setStyleSheet("font-size:22px; min-height:46px;")
         field(body, "PIN", self.pin)
@@ -1028,7 +1099,11 @@ class Picker(QDialog):
         self.pin, self.process, self.locked = None, None, False
         self.jobs, self.count, self.signed = {}, 0, None
         self.dpi, self.out, self.options_sent = 0, None, None
+        self.password, self.locked_file = None, False
+        self.cert, self.card_result, self.pin_for = None, {"readers": []}, None
         cfg = load_config()
+        card = cfg.get("card") or {}
+        self.wanted = (card.get("token"), card.get("key_id"))
         self.preview = Preview(self.zoom_changed)
         self.view = self.preview.page
         self.view.when = self.signing_time
@@ -1040,7 +1115,8 @@ class Picker(QDialog):
         content = QHBoxLayout()
         content.setSpacing(0)
         self.stage = Stage(self.preview, self.make_zoombar())
-        self.stage.open.clicked.connect(self.open_files)
+        self.stage.open.clicked.connect(
+            lambda: self.ask_password() if self.locked_file else self.open_files())
         content.addWidget(self.stage, 1)
         self.side = QStackedWidget()
         self.side.setFixedWidth(340)
@@ -1156,6 +1232,14 @@ class Picker(QDialog):
         side, body, bottom = self.make_side()
         self.card = CardStatus()
         body.addWidget(self.card)
+        self.chooser = QComboBox()
+        self.chooser.setAccessibleName("Certyfikat do podpisu")
+        self.chooser.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.chooser.setMinimumContentsLength(20)
+        self.chooser.activated.connect(self.certificate_chosen)
+        body.addWidget(self.chooser)
+        self.chooser.hide()
 
         body.addSpacing(6)
         body.addWidget(label("PIECZĄTKA", "section"))
@@ -1295,12 +1379,78 @@ class Picker(QDialog):
             self.result_name.setText(f"{stem}{suffix}.pdf")
 
     def show_card(self, result):
-        tone, title, sub, cert = card_summary(result)
+        tone, title, sub, cert = card_summary(result, self.wanted)
+        self.card_result = result
         self.card.show_state(tone, title, sub)
         self.view.cert = cert or NO_CERT
-        if cert is None:
-            self.pin = None  # po wyjęciu karty PIN trzeba wpisać od nowa
+        self.cert = cert
+        if cert is None or cert_key(cert) != self.pin_for:
+            self.pin = None  # inna karta lub jej brak: PIN trzeba wpisać od nowa
+        certs = usable_certificates(result)
+        self.chooser.clear()
+        for c in certs:
+            kind = "" if c["qualified"] else " (niekwalifikowany)"
+            self.chooser.addItem(f"{c['name']} · {c['issuer']}{kind}", cert_key(c))
+            self.chooser.setItemData(
+                self.chooser.count() - 1,
+                f"{c['name']}\n{c['issuer']}\nważny do {c['to']}\n{c['token']}",
+                Qt.ItemDataRole.ToolTipRole)
+        keys = [cert_key(c) for c in certs]
+        self.chooser.setCurrentIndex(keys.index(cert_key(cert)) if cert else -1)
+        self.chooser.setPlaceholderText("Wybierz certyfikat…")
+        self.chooser.setVisible(len(certs) > 1 or bool(certs) and cert is None)
         self.view.update()
+
+    def certificate_chosen(self, index):
+        self.wanted = tuple(self.chooser.itemData(index))
+        save_config(card={"token": self.wanted[0], "key_id": self.wanted[1]})
+        self.show_card(self.card_result)
+
+    # --- plik z hasłem ---
+    def ask_password(self, wrong=False):
+        path = self.path
+        password = PasswordDialog(self, os.path.basename(path), wrong).ask()
+        if path != self.path:
+            return
+        if password is None:
+            self.locked_file = True
+            self.view.clear("Plik jest zabezpieczony hasłem.")
+            self.clean.set_sub("najpierw otwórz plik hasłem")
+            self.meta.setText("chroniony hasłem")
+            self.update_state()
+            return
+        self.locked_file = False
+        self.password = password
+        self.unlock(self.path, self.unlocked)
+        self.update_state()
+
+    def unlock(self, source, done):
+        """Odszyfrowana kopia w prywatnym katalogu tymczasowym, do podglądu."""
+        copy = os.path.join(self.tmp, f"odblokowany-{abs(hash(source))}.pdf")
+
+        def finished(_, output):
+            try:
+                result = json.loads(output.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                result = {"error": output[-300:]}
+            done(copy, result)
+
+        self.run("unlock", SIGNER, ["--unlock", source, copy], finished,
+                 json.dumps({"password": self.password}))
+
+    def unlocked(self, copy, result):
+        if result.get("error") == "password":
+            self.password = None
+            QTimer.singleShot(0, lambda: self.ask_password(True))
+        elif "error" in result:
+            self.view.clear("Nie można otworzyć tego pliku: " + result["error"])
+        else:
+            self.shown, self.signed = copy, result["signed"]
+            self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
+                               else "autor, tytuł, daty, program")
+            self.show_meta()
+            self.loading()
+            self.run("info", "pdfinfo", [self.shown], self.got_info)
 
     # --- menu i okna ---
     def open_files(self):
@@ -1320,7 +1470,7 @@ class Picker(QDialog):
     def show_settings(self):
         dialog = Settings(self, self.time_source() == 1, self.server,
                           load_config().get("suffix", "_podpisany"),
-                          self.view.cfg, self.view.cert)
+                          self.view.cfg, self.cert or NO_CERT)
         self.probe.stop()  # okno ustawień samo pyta o kartę
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self.probe.start()
@@ -1359,13 +1509,14 @@ class Picker(QDialog):
             "Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>")
 
     # --- wczytywanie w tle ---
-    def run(self, key, program, args, done):
+    def run(self, key, program, args, done, text=None):
         """Uruchamia program w tle; nowe zadanie o tym samym kluczu zastępuje stare."""
         self.stop(key)
         process = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("LC_ALL", "C.UTF-8")
         process.setProcessEnvironment(env)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.jobs[key] = process
 
         def finish(ok):
@@ -1380,6 +1531,8 @@ class Picker(QDialog):
         process.errorOccurred.connect(
             lambda e: e == QProcess.ProcessError.FailedToStart and finish(False))
         process.start(program, args)
+        if text is not None:
+            process.write(text.encode())
         process.closeWriteChannel()
 
     def stop(self, key):
@@ -1397,6 +1550,7 @@ class Picker(QDialog):
         self.filename.setText(os.path.basename(self.path))
         self.filename.setToolTip(html.escape(self.path))
         self.count, self.signed, self.out = 0, None, None
+        self.password, self.locked_file = None, False
         self.view.reset()
         self.total.setText("z ?")
         self.status.clear()
@@ -1423,6 +1577,8 @@ class Picker(QDialog):
             pass
         parts.append({None: "sprawdzam podpisy…", True: "ma już podpisy",
                       False: "bez podpisów"}[self.signed])
+        if self.password is not None:
+            parts.append("chroniony hasłem")
         self.meta.setText(" · ".join(parts))
 
     def loading(self):
@@ -1433,6 +1589,10 @@ class Picker(QDialog):
     def got_info(self, ok, output):
         pages = [l.split()[1] for l in output.splitlines() if l.startswith("Pages:")]
         if not ok or not pages:
+            if "Incorrect password" in output and self.password is None:
+                self.stop("sig")
+                QTimer.singleShot(0, self.ask_password)
+                return
             self.view.clear("Nie można wyświetlić tego pliku.")
             return
         self.count = int(pages[0])
@@ -1444,6 +1604,8 @@ class Picker(QDialog):
         self.render(DPI)
 
     def got_signatures(self, ok, output):
+        if "Incorrect password" in output:
+            return  # ustali to odblokowanie pliku
         self.signed = "Signature #" in output
         self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
                            else "autor, tytuł, daty, program")
@@ -1517,7 +1679,8 @@ class Picker(QDialog):
         self.progress.setVisible(busy)
         self.stage.progress.setVisible(bool(self.jobs))
         self.stage.zoombar.setVisible(bool(self.paths))
-        self.stage.open.setVisible(not self.paths)
+        self.stage.open.setVisible(not self.paths or self.locked_file)
+        self.stage.open.setText("Wpisz hasło" if self.locked_file else "Otwórz plik PDF")
         self.stage.hint.setVisible(not done and self.stamp.isChecked()
                                    and not self.view.image.isNull())
         self.stage.place()
@@ -1550,7 +1713,13 @@ class Picker(QDialog):
         self.probe.stop()
         result = read_card()
         self.show_card(result)
-        cert = card_summary(result)[3]
+        cert = self.cert
+        if cert is None and usable_certificates(result):
+            self.probe.start()
+            QMessageBox.information(self, "Podpis", "Wybierz certyfikat, którym "
+                                    "chcesz podpisać.")
+            self.chooser.setFocus()
+            return False
         if cert is None:
             dialog = NoCardDialog(self, result)
             found = dialog.exec() == QDialog.DialogCode.Accepted
@@ -1561,7 +1730,7 @@ class Picker(QDialog):
                 return False
             result = read_card()
             self.show_card(result)
-            cert = card_summary(result)[3]
+            cert = self.cert
         self.probe.start()
         if cert is None:
             return False
@@ -1587,10 +1756,14 @@ class Picker(QDialog):
         """PIN zawsze wpisuje człowiek: po błędzie pytamy od nowa."""
         pin = self.pin
         if pin is None:
-            pin = PinDialog(self, error).ask()
+            pin = PinDialog(self, error, self.cert).ask()
             if pin is None:
                 return
+        if self.cert is None:  # karta zniknęła przy otwartym oknie PIN
+            self.probe.start()
+            return
         self.entered, self.options_sent = pin, options
+        self.entered_for = cert_key(self.cert)
         self.probe.stop()  # w trakcie podpisu nikt inny nie rozmawia z kartą
         self.status.setText("Podpisywanie… nie wyjmuj karty.")
         self.process = QProcess(self)
@@ -1601,7 +1774,9 @@ class Picker(QDialog):
             lambda e: e == QProcess.ProcessError.FailedToStart
             and self.done_signing())
         self.process.start(SIGNER, ["--sign", self.path])
-        self.process.write(json.dumps({"pin": pin, "options": options}).encode())
+        self.process.write(json.dumps({
+            "pin": pin, "options": options, "password": self.password,
+            "cert": {"token": self.entered_for[0], "key_id": self.entered_for[1]}}).encode())
         self.process.closeWriteChannel()
 
     def done_signing(self):
@@ -1617,7 +1792,7 @@ class Picker(QDialog):
         self.view.setEnabled(True)
         self.probe.start()
         if "out" in result:
-            self.pin = self.entered
+            self.pin, self.pin_for = self.entered, self.entered_for
             self.show_result(result["out"])
             return
         self.pin = None  # nigdy nie ponawiamy automatycznie tym samym PIN-em
@@ -1648,6 +1823,18 @@ class Picker(QDialog):
         self.following.setVisible(more)
         self.following.setText(f"Następny plik ({self.index + 2} z {len(self.paths)})")
         self.side.setCurrentIndex(1)
+        if self.password is None:
+            self.show_page()
+        else:  # wynik też jest zaszyfrowany: do podglądu odblokowujemy kopię
+            self.loading()
+            self.unlock(out, self.show_unlocked_result)
+            self.update_state()
+
+    def show_unlocked_result(self, copy, result):
+        if "error" in result:
+            self.view.clear("Podpisano. Podgląd wyniku niedostępny.")
+            return
+        self.shown = copy
         self.show_page()
 
     def reject(self):

@@ -5,7 +5,8 @@ import sys
 
 PICKER = os.path.expanduser("~/.local/bin/podpisz-pades-podglad")
 if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
-                                                    ["--certs"]):
+                                                    ["--certs"],
+                                                    ["--unlock"]):
     os.execv(PICKER, [PICKER, *sys.argv[1:]])  # okno od razu, bez importu pyHanko
 
 import json
@@ -33,15 +34,28 @@ def mark_active(readers):
         found = [c for r, c in certs if (r["token"], c["id"]) == wanted]
     else:
         found = [c for _, c in certs if c["qualified"]]
+    if wanted and not found:  # zapamiętanej karty nie ma: wybór jak bez niej
+        found = [c for _, c in certs if c["qualified"]]
     for _, c in certs:
         c["active"] = len(found) == 1 and c is found[0]
 
 
-def chosen_card():
-    for reader in list_certificates()["readers"]:
-        for cert in reader["certs"]:
-            if cert["active"]:
-                return reader["token"], bytes.fromhex(cert["id"])
+def usable_certificates():
+    """(etykieta karty, certyfikat): te, którymi można podpisać."""
+    return [(r["token"], c) for r in list_certificates()["readers"]
+            for c in r["certs"] if c["usable"]]
+
+
+def chosen_card(wanted=None):
+    """(token, id klucza). wanted to certyfikat wybrany przez użytkownika:
+    nigdy nie podmieniamy go na inny, bo PIN należy do konkretnej karty."""
+    for token, cert in usable_certificates():
+        if (wanted and (token, cert["id"]) == (wanted["token"], wanted["key_id"])
+                or not wanted and cert["active"]):
+            return token, bytes.fromhex(cert["id"])
+    if wanted:
+        raise ValueError("Wybrany certyfikat nie jest już dostępny. "
+                         "Włóż właściwą kartę.")
     raise ValueError("Brak certyfikatu: podłącz czytnik z kartą.")
 
 
@@ -63,6 +77,8 @@ def list_certificates():
                         {pkcs11.Attribute.CLASS: pkcs11.ObjectClass.CERTIFICATE}):
                     cert = x509.Certificate.load(obj[pkcs11.Attribute.VALUE])
                     validity = cert["tbs_certificate"]["validity"]
+                    usage = set(cert.key_usage_value.native
+                                if cert.key_usage_value else ())
                     reader["certs"].append({
                         "name": cert.subject.native.get("common_name", "?"),
                         "serial": format(cert.serial_number, "X"),
@@ -71,9 +87,9 @@ def list_certificates():
                         "to": validity["not_after"].native.strftime("%d.%m.%Y"),
                         "expired": validity["not_after"].native.timestamp() < time.time(),
                         "id": obj[pkcs11.Attribute.ID].hex(),
-                        "qualified": "non_repudiation" in (
-                            cert.key_usage_value.native
-                            if cert.key_usage_value else ())})
+                        "qualified": "non_repudiation" in usage,
+                        "usable": not cert.ca and bool(
+                            {"non_repudiation", "digital_signature"} & usage)})
         except pkcs11.exceptions.TokenNotPresent:
             pass
         except Exception as e:
@@ -107,6 +123,7 @@ from pyhanko.config.pkcs11 import TokenCriteria
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.misc import PdfError
 from pyhanko.pdf_utils.reader import PdfFileReader
+from pyhanko.pdf_utils.crypt import AuthStatus
 from pyhanko.pdf_utils.writer import copy_into_new_writer
 from pyhanko.sign import signers
 from pyhanko.sign.signers import pdf_signer
@@ -244,9 +261,46 @@ def check_validity(signer, when, what):
             f"({start:%d.%m.%Y} - {end:%d.%m.%Y}).")
 
 
-def clean_properties(data):
+class PasswordError(ValueError):
+    pass
+
+
+def open_reader(data, password, strict=False):
+    """Czytnik pyHanko, w razie szyfrowania już odblokowany."""
+    reader = PdfFileReader(io.BytesIO(data), strict=strict)
+    if reader.security_handler is not None:
+        if reader.decrypt(password or "").status == AuthStatus.FAILED:
+            raise PasswordError("Błędne hasło do pliku PDF.")
+    return reader
+
+
+def pdf_writer(data, password, strict=True):
+    """Dopisywanie do pliku; zaszyfrowany pozostaje zaszyfrowany tym hasłem."""
+    writer = IncrementalPdfFileWriter(io.BytesIO(data), strict=strict)
+    if writer.prev.security_handler is not None:
+        writer.encrypt(password or "")
+    return writer
+
+
+def unlock(path, out):
+    """Odszyfrowana kopia tylko do podglądu (hasło na stdin, nie w argumentach)."""
+    password = json.load(sys.stdin)["password"]
+    try:
+        with open(path, "rb") as f:
+            signed = bool(open_reader(f.read(), password).embedded_signatures)
+        with pikepdf.open(path, password=password) as pdf:
+            pdf.save(out, encryption=False)
+        result = {"signed": signed}
+    except (PasswordError, pikepdf.PasswordError):
+        result = {"error": "password"}
+    except Exception as e:
+        result = {"error": f"{type(e).__name__}: {e}"}
+    print(json.dumps(result))
+
+
+def clean_properties(data, password=None):
     """Przepisuje niepodpisany PDF bez właściwości (autor, tytuł, daty, XMP)."""
-    with pikepdf.open(io.BytesIO(data)) as pdf:
+    with pikepdf.open(io.BytesIO(data), password=password or "") as pdf:
         if "/Info" in pdf.trailer:
             del pdf.trailer["/Info"]
         for obj in pdf.objects:
@@ -255,7 +309,8 @@ def clean_properties(data):
                     if key in obj:
                         del obj[key]
         out = io.BytesIO()
-        pdf.save(out)
+        # zaszyfrowany plik ma pozostać chroniony tym samym hasłem
+        pdf.save(out, encryption=True if pdf.is_encrypted else None)
     return out.getvalue()
 
 
@@ -271,9 +326,9 @@ def set_signing_time(when):
     return original
 
 
-def next_field_name(data):
+def next_field_name(data, password=None):
     """SignatureN: N to numer kolejnego podpisu; zajęte nazwy są pomijane."""
-    reader = PdfFileReader(io.BytesIO(data), strict=False)
+    reader = open_reader(data, password)
     taken = {name for name, _, _ in enumerate_sig_fields(reader)}
     number = len(reader.embedded_signatures) + 1
     while f"Signature{number}" in taken:
@@ -335,7 +390,7 @@ def make_signature(writer, meta, signer, place, when=None, clean=False):
                              ).sign_pdf(writer, appearance_text_params=params)
 
 
-def sign_file(signer, path, out=None, options=None):
+def sign_file(signer, path, out=None, options=None, password=None):
     options = options or {}
     place = options if "page" in options else None
     clean, when = options.get("clean", False), None
@@ -355,12 +410,12 @@ def sign_file(signer, path, out=None, options=None):
     with open(path, "rb") as src:
         original = src.read()
     if clean:
-        if PdfFileReader(io.BytesIO(original), strict=False).embedded_signatures:
+        if open_reader(original, password).embedded_signatures:
             raise ValueError("Plik ma już podpisy. Czyszczenie właściwości "
                              "by je unieważniło.")
-        original = clean_properties(original)
+        original = clean_properties(original, password)
     meta = signers.PdfSignatureMetadata(
-        field_name=next_field_name(original),
+        field_name=next_field_name(original, password),
         subfilter=SigSeedSubFilter.PADES,
         reason=stamp_config()["reason"].strip() or None,
         location=stamp_config()["location"].strip() or None,
@@ -368,14 +423,14 @@ def sign_file(signer, path, out=None, options=None):
     restore = set_signing_time(when) if when else None
     try:
         data = make_signature(
-            IncrementalPdfFileWriter(io.BytesIO(original)), meta, signer, place,
-            when, clean)
+            pdf_writer(original, password), meta, signer, place, when, clean)
     except PdfError:
         # Uszkodzona struktura PDF. Plik z podpisami wolno tylko dopisywać,
         # plik bez podpisów można bezpiecznie przepisać na czysto.
-        reader = PdfFileReader(io.BytesIO(original), strict=False)
-        if reader.embedded_signatures:
-            writer = IncrementalPdfFileWriter(io.BytesIO(original), strict=False)
+        reader = open_reader(original, password)
+        # przepisanie zdjęłoby hasło, więc zaszyfrowane tylko dopisujemy
+        if reader.embedded_signatures or reader.security_handler is not None:
+            writer = pdf_writer(original, password, strict=False)
         else:
             clean = io.BytesIO()
             copy_into_new_writer(reader).write(clean)
@@ -401,10 +456,32 @@ def terminal(args):
     out = args[1] if len(args) == 2 else None
     if out and os.path.exists(out):
         sys.exit(f"Plik już istnieje: {out}")
-    try:
-        token, key_id = chosen_card()
-    except ValueError as e:
-        sys.exit(str(e))
+    password = None
+    while True:
+        try:
+            with open(args[0], "rb") as f:
+                open_reader(f.read(), password)
+            break
+        except PasswordError:
+            password = getpass.getpass("Hasło do pliku PDF (puste = przerwij): ")
+            if not password:
+                return
+        except PdfError:
+            break
+    certs = usable_certificates()
+    if not certs:
+        sys.exit("Brak certyfikatu: podłącz czytnik z kartą.")
+    picked = [(t, c) for t, c in certs if c["active"]]
+    if len(certs) > 1:
+        for number, (t, c) in enumerate(certs, 1):
+            print(f"{number}. {c['name']} · {c['issuer']} · do {c['to']} · {t}")
+        answer = input("Numer certyfikatu: ").strip()
+        if not answer.isdigit() or not 0 < int(answer) <= len(certs):
+            return
+        picked = [certs[int(answer) - 1]]
+    token, cert = (picked or certs)[0]
+    key_id = bytes.fromhex(cert["id"])
+    print(f"Podpisuje: {cert['name']} (karta: {token})")
     pin = getpass.getpass("PIN do karty: ")
     if not pin:
         return
@@ -412,7 +489,7 @@ def terminal(args):
         with open_card(pin, token) as session:
             signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
-            print("Zapisano:", sign_file(signer, args[0], out))
+            print("Zapisano:", sign_file(signer, args[0], out, password=password))
     except pkcs11.exceptions.PinIncorrect:
         sys.exit("Błędny PIN. Po kilku błędnych próbach karta się zablokuje.")
     except pkcs11.exceptions.PinLocked:
@@ -427,12 +504,13 @@ def backend(path):
     request = json.load(sys.stdin)
     logged_in = False
     try:
-        token, key_id = chosen_card()
+        token, key_id = chosen_card(request.get("cert"))
         with open_card(request["pin"], token) as session:
             logged_in = True
             signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
-            result = {"out": sign_file(signer, path, options=request["options"])}
+            result = {"out": sign_file(signer, path, options=request["options"],
+                                       password=request.get("password"))}
     except pkcs11.exceptions.PinIncorrect:
         result = {"error": "pin"}
     except pkcs11.exceptions.PinLocked:
@@ -455,5 +533,7 @@ def backend(path):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--terminal"]:
         terminal(sys.argv[2:])
+    elif sys.argv[1:2] == ["--unlock"]:
+        unlock(sys.argv[2], sys.argv[3])
     else:
         backend(sys.argv[2])
