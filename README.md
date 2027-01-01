@@ -183,10 +183,10 @@ Język można wymusić dla jednego wywołania:
 
 Kilka plików po kolei (PIN trzeba podać przy każdym):
 
-    for f in *.pdf; do podpisz-pades "$f"; done
+    for f in *.pdf; do podpisz-pades "$f" || break; done
 
-Kod wyjścia różny od zera oznacza błąd. Po błędnym PIN-ie przerwij pętlę
-(Ctrl+C), żeby nie zablokować karty.
+Kod wyjścia różny od zera oznacza błąd, także błędny PIN. Dzięki `|| break`
+pętla wtedy się zatrzymuje, zamiast pytać o PIN dla kolejnych plików.
 
 ## Język / Language
 
