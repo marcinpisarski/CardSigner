@@ -20,12 +20,17 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QMenu, QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
 MAX_ZOOM = 6.0
 STAMP_W, STAMP_H = 200, 60  # domyślny rozmiar w punktach PDF
+# obok tego pliku: ~/.local/bin (install.sh) albo /usr/bin (pakiet)
+HERE = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.path.dirname(HERE), "share", "podpisz-pades")
+
+
 def ui_language():
     """"pl" lub "en": z ustawień, a bez wyboru według języka systemu."""
     chosen = os.environ.get("PODPISZ_PADES_LANG")
@@ -46,7 +51,7 @@ def load_catalogue():
     if LANG == "pl":
         return {}
     try:
-        with open(os.path.expanduser("~/.local/share/podpisz-pades/en.json")) as f:
+        with open(os.path.join(DATA, "en.json")) as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -78,7 +83,7 @@ def saved_suffix(saved):
 
 
 CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
-SIGNER = os.path.expanduser("~/.local/bin/podpisz-pades-gui")
+SIGNER = os.path.join(HERE, "podpisz-pades-gui")
 DEFAULT_SERVER = "tempus1.gum.gov.pl"  # czas urzędowy (Główny Urząd Miar)
 
 ACCENT, INK, MUTED, LINE, CANVAS = "#0F766E", "#111827", "#4B5563", "#E5E7EB", "#F3F4F6"
@@ -166,7 +171,7 @@ QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 
 
 IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
-GRAPHICS = os.path.expanduser("~/.local/share/podpisz-pades/grafiki")
+GRAPHICS = os.path.join(DATA, "grafiki")
 LEVELS = (("b", "PAdES B-B", tr("B-B: sam podpis")),
           ("t", "PAdES B-T", tr("B-T: ze znacznikiem czasu")),
           ("lt", "PAdES B-LT", tr("B-LT: ze znacznikiem i danymi do walidacji po latach")))

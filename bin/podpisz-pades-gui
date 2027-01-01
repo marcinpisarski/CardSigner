@@ -3,7 +3,10 @@
 import os
 import sys
 
-PICKER = os.path.expanduser("~/.local/bin/podpisz-pades-podglad")
+# obok tego pliku: ~/.local/bin (install.sh) albo /usr/bin (pakiet)
+HERE = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.path.dirname(HERE), "share", "podpisz-pades")
+PICKER = os.path.join(HERE, "podpisz-pades-podglad")
 if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
                                                     ["--certs"],
                                                     ["--unlock"]):
@@ -18,6 +21,7 @@ import json
 # dystrybucji: Arch, Fedora/openSUSE, Debian/Ubuntu, budowa własna, NixOS)
 MODULE_PATTERNS = (
     "~/.local/opensc-eurocert/lib/opensc-pkcs11.so",
+    "/opt/opensc-cardos-6282/lib/opensc-pkcs11.so",  # pakiet z poprawką
     "/usr/lib/opensc-pkcs11.so",
     "/usr/lib64/opensc-pkcs11.so",
     "/usr/lib/*-linux-gnu/opensc-pkcs11.so",
@@ -67,7 +71,7 @@ def load_catalogue():
     if LANG == "pl":
         return {}
     try:
-        with open(os.path.expanduser("~/.local/share/podpisz-pades/en.json")) as f:
+        with open(os.path.join(DATA, "en.json")) as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
