@@ -1,6 +1,6 @@
 pkgbase = cardsigner
 	pkgdesc = PAdES signing of PDF files with a smart card (Qt window, KDE menu, terminal)
-	pkgver = 1.8.3
+	pkgver = 1.8.4
 	pkgrel = 1
 	url = https://github.com/marcinpisarski/CardSigner
 	arch = any
@@ -28,7 +28,7 @@ pkgbase = cardsigner
 	depends = python-fonttools
 	depends = python-uharfbuzz
 	optdepends = opensc-cardos-6282: OpenSC with the fix needed by EuroCert (CardOS 5.3) cards
-	source = git+https://github.com/marcinpisarski/CardSigner.git#commit=065d89305037228ae10904c3aba4b3d0b8965013
+	source = git+https://github.com/marcinpisarski/CardSigner.git#commit=6cadd5cb8418ce5f35ef5315647779b24a6f0b56
 	sha256sums = SKIP
 
 pkgname = cardsigner
