@@ -25,17 +25,16 @@ Version 1.6.2, author: marcinpisarski.
 ## Screenshots
 
 The data in the screenshots (person, card, certification authority) is made up.
-The settings and PIN screenshots show the Polish version.
 
 ![Main window with the document preview and stamp](docs/okno-en.png)
 
 | Settings: signature | Settings: stamp |
 |---|---|
-| ![Signature settings](docs/ustawienia-podpis.png) | ![Stamp editor](docs/ustawienia-pieczatka.png) |
+| ![Signature settings](docs/ustawienia-podpis-en.png) | ![Stamp editor](docs/ustawienia-pieczatka-en.png) |
 
 The PIN window shows which certificate and card it refers to:
 
-<img src="docs/pin.png" alt="PIN window" width="360">
+<img src="docs/pin-en.png" alt="PIN window" width="360">
 
 ## Tested hardware
 
