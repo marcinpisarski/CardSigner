@@ -11,8 +11,38 @@ if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
 import json
 
 LIB = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
-TOKEN = "ETYKIETA_KARTY"
-KEY_ID = bytes.fromhex("00")  # identyfikator certyfikatu
+CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
+
+
+def configured_card():
+    """(etykieta karty, identyfikator klucza) z konfiguracji albo None."""
+    try:
+        with open(CONFIG) as f:
+            card = json.load(f)["card"]
+        return card["token"], card["key_id"].lower()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def mark_active(readers):
+    """Certyfikat do podpisu: wskazany w konfiguracji, a bez wskazania jedyny
+    z przeznaczeniem „niezaprzeczalność” (kwalifikowany)."""
+    wanted = configured_card()
+    certs = [(r, c) for r in readers for c in r["certs"]]
+    if wanted:
+        found = [c for r, c in certs if (r["token"], c["id"]) == wanted]
+    else:
+        found = [c for _, c in certs if c["qualified"]]
+    for _, c in certs:
+        c["active"] = len(found) == 1 and c is found[0]
+
+
+def chosen_card():
+    for reader in list_certificates()["readers"]:
+        for cert in reader["certs"]:
+            if cert["active"]:
+                return reader["token"], bytes.fromhex(cert["id"])
+    raise ValueError("Brak certyfikatu: podłącz czytnik z kartą.")
 
 
 def list_certificates():
@@ -35,16 +65,20 @@ def list_certificates():
                     validity = cert["tbs_certificate"]["validity"]
                     reader["certs"].append({
                         "name": cert.subject.native.get("common_name", "?"),
+                        "serial": format(cert.serial_number, "X"),
                         "issuer": cert.issuer.native.get("common_name", "?"),
                         "from": validity["not_before"].native.strftime("%d.%m.%Y"),
                         "to": validity["not_after"].native.strftime("%d.%m.%Y"),
                         "expired": validity["not_after"].native.timestamp() < time.time(),
-                        "active": (reader["token"] == TOKEN
-                                   and obj[pkcs11.Attribute.ID] == KEY_ID)})
+                        "id": obj[pkcs11.Attribute.ID].hex(),
+                        "qualified": "non_repudiation" in (
+                            cert.key_usage_value.native
+                            if cert.key_usage_value else ())})
         except pkcs11.exceptions.TokenNotPresent:
             pass
         except Exception as e:
             reader["error"] = type(e).__name__
+    mark_active(readers)
     return {"readers": readers}
 
 
@@ -81,12 +115,80 @@ from pyhanko.pdf_utils.text import TextBoxStyle
 from pyhanko.sign.fields import (SigFieldSpec, SigSeedSubFilter, VisibleSigSettings,
                                  enumerate_sig_fields)
 from pyhanko.stamp import TextStampStyle
+from pyhanko.pdf_utils.images import PdfImage
+from pyhanko.pdf_utils.layout import (AxisAlignment, InnerScaling, Margins,
+                                      SimpleBoxLayoutRule)
 from pyhanko.sign.pkcs11 import PKCS11Signer, open_pkcs11_session
 
 FONT = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
 
 
-CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
+
+
+IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
+STAMP_DEFAULT = {"header": "Podpisano kwalifikowanym\npodpisem elektronicznym",
+                 "name": True, "date": True, "issuer": False, "serial": False,
+                 "extra": "", "reason": "", "location": "", "border": True,
+                 "image": False, "image_pos": "left"}
+
+
+def stamp_config():
+    """Treść i wygląd pieczątki ustawione w oknie Ustawienia."""
+    try:
+        with open(CONFIG) as f:
+            saved = json.load(f).get("stamp", {})
+    except (OSError, ValueError):
+        saved = {}
+    return {**STAMP_DEFAULT, **saved}
+
+
+def wrap_serial(number):
+    """Długi numer w dwóch wierszach, żeby nie pomniejszał całej pieczątki."""
+    half = (len(number) + 1) // 2
+    return f"Nr certyfikatu:\n{number[:half]}\n{number[half:]}"
+
+
+def stamp_text(cfg, cert):
+    """Wzór tekstu dla pyHanko: %(name)s i %(ts)s wypełnia on sam."""
+    literal = lambda t: t.strip().replace("%", "%%")
+    lines = [literal(cfg["header"]), "%(name)s" if cfg["name"] else "",
+             literal(cfg["extra"]),
+             "Wystawca: " + literal(cert.issuer.native.get("common_name", "?"))
+             if cfg["issuer"] else "",
+             wrap_serial(f"{cert.serial_number:X}") if cfg["serial"] else "",
+             "Powód: " + literal(cfg["reason"]) if cfg["reason"].strip() else "",
+             "Miejsce: " + literal(cfg["location"]) if cfg["location"].strip() else "",
+             "Data: %(ts)s" if cfg["date"] else ""]
+    return "\n".join(l for l in lines if l) or (" " if cfg["image"] else "%(name)s")
+
+
+def stamp_style(cfg, cert, width, height):
+    extra = {}
+    if cfg["image"]:
+        if not os.path.isfile(IMAGE):
+            raise ValueError("Brak pliku grafiki pieczątki. Wybierz ją ponownie "
+                             "w Ustawieniach.")
+        extra["background"] = PdfImage(IMAGE)
+        fit = InnerScaling.STRETCH_TO_FIT
+        mid = AxisAlignment.ALIGN_MID
+        if cfg["image_pos"] == "background":
+            extra["background_opacity"] = 0.25
+            extra["background_layout"] = SimpleBoxLayoutRule(
+                mid, mid, Margins.uniform(3), fit)
+        else:
+            picture, gap = round(width * 0.3), round(width * 0.7) - 4
+            left = cfg["image_pos"] == "left"
+            extra["background_opacity"] = 1
+            extra["background_layout"] = SimpleBoxLayoutRule(
+                AxisAlignment.ALIGN_MIN, mid,
+                Margins(4 if left else gap, gap if left else 4, 4, 4), fit)
+            extra["inner_content_layout"] = SimpleBoxLayoutRule(
+                AxisAlignment.ALIGN_MIN, mid,
+                Margins(picture + 8 if left else 4, 4 if left else picture + 8, 3, 3))
+    return TextStampStyle(
+        stamp_text=stamp_text(cfg, cert), timestamp_format="%d.%m.%Y %H:%M:%S",
+        text_box_style=TextBoxStyle(font=GlyphAccumulatorFactory(FONT)),
+        border_width=1 if cfg["border"] else 0, **{"background": None, **extra})
 
 
 def saved_server():
@@ -224,12 +326,8 @@ def make_signature(writer, meta, signer, place, when=None, clean=False):
         meta.field_name, on_page=place["page"],
         box=stamp_rect(writer.prev, place),
         visible_sig_settings=VisibleSigSettings(rotate_with_page=False))
-    style = TextStampStyle(
-        stamp_text="Podpisano kwalifikowanym\npodpisem elektronicznym\n"
-                   "%(name)s\nData: %(ts)s",
-        timestamp_format="%d.%m.%Y %H:%M:%S",
-        text_box_style=TextBoxStyle(font=GlyphAccumulatorFactory(FONT)),
-        border_width=1, background=None)
+    style = stamp_style(stamp_config(), signer.signing_cert,
+                        place["width"], place["height"])
     params = {"name": signer.signing_cert.subject.native["common_name"]}
     if when:
         params["ts"] = when.strftime(style.timestamp_format)
@@ -264,6 +362,8 @@ def sign_file(signer, path, out=None, options=None):
     meta = signers.PdfSignatureMetadata(
         field_name=next_field_name(original),
         subfilter=SigSeedSubFilter.PADES,
+        reason=stamp_config()["reason"].strip() or None,
+        location=stamp_config()["location"].strip() or None,
     )
     restore = set_signing_time(when) if when else None
     try:
@@ -289,9 +389,9 @@ def sign_file(signer, path, out=None, options=None):
     return out
 
 
-def open_card(pin):
+def open_card(pin, token):
     return open_pkcs11_session(
-        LIB, token_criteria=TokenCriteria(label=TOKEN), user_pin=pin)
+        LIB, token_criteria=TokenCriteria(label=token), user_pin=pin)
 
 
 def terminal(args):
@@ -301,14 +401,16 @@ def terminal(args):
     out = args[1] if len(args) == 2 else None
     if out and os.path.exists(out):
         sys.exit(f"Plik już istnieje: {out}")
-    if not any(c["active"] for r in list_certificates()["readers"] for c in r["certs"]):
-        sys.exit("Brak certyfikatu: podłącz czytnik z kartą i spróbuj ponownie.")
+    try:
+        token, key_id = chosen_card()
+    except ValueError as e:
+        sys.exit(str(e))
     pin = getpass.getpass("PIN do karty: ")
     if not pin:
         return
     try:
-        with open_card(pin) as session:
-            signer = PKCS11Signer(session, cert_id=KEY_ID, key_id=KEY_ID,
+        with open_card(pin, token) as session:
+            signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
             print("Zapisano:", sign_file(signer, args[0], out))
     except pkcs11.exceptions.PinIncorrect:
@@ -325,9 +427,10 @@ def backend(path):
     request = json.load(sys.stdin)
     logged_in = False
     try:
-        with open_card(request["pin"]) as session:
+        token, key_id = chosen_card()
+        with open_card(request["pin"], token) as session:
             logged_in = True
-            signer = PKCS11Signer(session, cert_id=KEY_ID, key_id=KEY_ID,
+            signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
             result = {"out": sign_file(signer, path, options=request["options"])}
     except pkcs11.exceptions.PinIncorrect:

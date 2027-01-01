@@ -3,7 +3,7 @@
 Podpis kwalifikowany plików PDF (PAdES-B-B) kartą EuroCert na Linuksie:
 okno z podglądem i wyborem miejsca pieczątki oraz pozycja w menu KDE.
 
-Wersja 1.1.0, autor: marcinpisarski.
+Wersja 1.2.0, autor: marcinpisarski.
 
 ## Wymagania
 
@@ -33,10 +33,19 @@ Wersja 1.1.0, autor: marcinpisarski.
 
 3. Program: `./install.sh`
 
-## Inna karta lub nowy certyfikat
+## Karta i certyfikat
 
-W `bin/podpisz-pades-gui` ustaw `TOKEN` (etykieta karty) i `KEY_ID`.
-Listę certyfikatów pokazuje okno Ustawienia.
+Program sam wybiera certyfikat kwalifikowany (niezaprzeczalność) z włożonej
+karty. Gdy takich jest kilka, wskaż jeden w `~/.config/podpisz-pades.json`:
+
+    "card": {"token": "etykieta karty", "key_id": "identyfikator w hex"}
+
+Numer karty zostaje w tym pliku i nie trafia do repozytorium. W `pyhanko.yml`
+(tylko dla narzędzia `pyhanko`) uzupełnij własne wartości.
+
+## Pieczątka
+
+Treść i grafikę ustawiasz w oknie Ustawienia → Pieczątka.
 
 ## Użycie
 

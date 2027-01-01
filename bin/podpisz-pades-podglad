@@ -17,9 +17,10 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QHBoxLayout, QLabel, QLineEdit, QMenuBar,
                              QMessageBox, QProgressBar, QPushButton, QScrollArea,
                              QSizePolicy, QSlider, QSpinBox, QStackedWidget,
+                             QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -94,9 +95,84 @@ QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: #D1D5
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ width: 14px; margin: -7px 0; border-radius: 9px;
     background: white; border: 2px solid {ACCENT}; }}
+QPlainTextEdit, QComboBox {{ border: 1px solid #D1D5DB; border-radius: 10px;
+    padding: 4px 8px; background: white; color: {INK}; }}
+QPlainTextEdit:focus, QComboBox:focus {{ border: 2px solid {ACCENT}; }}
+QComboBox {{ min-height: 30px; }}
+QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 12px; }}
+QTabBar::tab {{ padding: 8px 16px; color: {MUTED}; background: transparent;
+    border-bottom: 2px solid transparent; }}
+QTabBar::tab:selected {{ color: {INK}; font-weight: 700; border-bottom-color: {ACCENT}; }}
 QProgressBar {{ border: 0; background: {LINE}; max-height: 4px; border-radius: 2px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 """
+
+
+IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
+# te same wartości domyślne i kolejność wierszy co w podpisz-pades-gui
+STAMP_DEFAULT = {"header": "Podpisano kwalifikowanym\npodpisem elektronicznym",
+                 "name": True, "date": True, "issuer": False, "serial": False,
+                 "extra": "", "reason": "", "location": "", "border": True,
+                 "image": False, "image_pos": "left"}
+NO_CERT = {"name": "[imię i nazwisko]", "issuer": "[wystawca]", "serial": "[numer]"}
+
+
+def wrap_serial(number):
+    half = (len(number) + 1) // 2
+    return "\n".join(l for l in ("Nr certyfikatu:", number[:half], number[half:]) if l)
+
+
+def stamp_lines(cfg, cert, when):
+    lines = [cfg["header"].strip(), cert["name"] if cfg["name"] else "",
+             cfg["extra"].strip(),
+             "Wystawca: " + cert["issuer"] if cfg["issuer"] else "",
+             wrap_serial(cert.get("serial", "")) if cfg["serial"] else "",
+             "Powód: " + cfg["reason"].strip() if cfg["reason"].strip() else "",
+             "Miejsce: " + cfg["location"].strip() if cfg["location"].strip() else "",
+             "Data: " + when.toString("dd.MM.yyyy HH:mm") if cfg["date"] else ""]
+    text = "\n".join(l for l in lines if l)
+    return text or ("" if cfg["image"] else cert["name"])
+
+
+def draw_stamp(p, r, cfg, text, image):
+    """Przybliżenie tego, co pyHanko narysuje w PDF (grafika i tekst)."""
+    p.save()
+    inner = r.adjusted(4, 3, -4, -3)
+    if cfg["image"] and not image.isNull():
+        box = QRectF(inner)
+        if cfg["image_pos"] != "background":
+            picture = r.width() * 0.3
+            left = cfg["image_pos"] == "left"
+            box = QRectF(inner.left() if left else inner.right() - picture,
+                         inner.top(), picture, inner.height())
+            if left:
+                inner.setLeft(box.right() + 4)
+            else:
+                inner.setRight(box.left() - 4)
+        size = image.size().scaled(box.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+        x = box.left() if cfg["image_pos"] == "left" else box.right() - size.width()
+        if cfg["image_pos"] == "background":
+            x = box.center().x() - size.width() / 2
+            p.setOpacity(0.25)
+        p.drawImage(QRectF(x, box.center().y() - size.height() / 2,
+                           size.width(), size.height()), image)
+        p.setOpacity(1)
+    lines = text.split("\n")
+    font = QFont(p.font())
+    pixels = max(int(inner.height() / (len(lines) * 1.35)), 1)
+    font.setPixelSize(pixels)
+    p.setFont(font)
+    widest = max(p.fontMetrics().horizontalAdvance(line) for line in lines)
+    if widest > inner.width() > 0:
+        font.setPixelSize(max(int(pixels * inner.width() / widest), 1))
+        p.setFont(font)
+    p.setPen(QColor(INK))
+    p.drawText(inner, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+    if cfg["border"]:
+        p.setPen(QPen(QColor(INK), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(r)
+    p.restore()
 
 
 def load_config():
@@ -219,11 +295,17 @@ class Page(QWidget):
         self.locked = False  # po podpisaniu tylko oglądanie
         self.hand = False  # tryb przesuwania lewym przyciskiem
         self.stamp = True  # czy pieczątka ma być widoczna
-        self.name = "[imię i nazwisko]"
+        self.cert = NO_CERT
+        self.load_stamp()
         self.when = lambda: QDateTime.currentDateTime()
         self.preview, self.message = None, ""
         self.grabGesture(Qt.GestureType.PinchGesture)
         self.setMouseTracking(True)
+
+    def load_stamp(self):
+        self.cfg = {**STAMP_DEFAULT, **load_config().get("stamp", {})}
+        self.picture = QImage(IMAGE)
+        self.update()
 
     def set_image(self, image, dpi):
         self.image, self.message = image, ""
@@ -384,22 +466,11 @@ class Page(QWidget):
             return
         r = self.stamp_rect()
         p.fillRect(r, QColor(15, 118, 110, 28))
+        draw_stamp(p, r, self.cfg, stamp_lines(self.cfg, self.cert, self.when()),
+                   self.picture)
         p.setPen(QPen(QColor(ACCENT), 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(r)
-        lines = ["Podpisano kwalifikowanym", "podpisem elektronicznym", self.name,
-                 "Data: " + self.when().toString("dd.MM.yyyy HH:mm")]
-        inner = r.adjusted(6, 3, -6, -3)
-        size = max(int(inner.height() / (len(lines) * 1.35)), 1)
-        font = QFont(self.font())
-        font.setPixelSize(size)
-        p.setFont(font)
-        widest = max(p.fontMetrics().horizontalAdvance(line) for line in lines)
-        if widest > inner.width() > 0:
-            font.setPixelSize(max(int(size * inner.width() / widest), 1))
-            p.setFont(font)
-        p.setPen(QColor(INK))
-        p.drawText(inner, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   "\n".join(lines))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(ACCENT))
         for corner, _ in self.corners():
@@ -635,9 +706,123 @@ def card_frame(title):
     return card, layout
 
 
+class StampSample(QWidget):
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self.setFixedSize(400, 120)  # proporcje domyślnej pieczątki 200 × 60
+        self.setAccessibleName("Podgląd pieczątki")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor("white"))
+        cfg = self.editor.config()
+        draw_stamp(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), cfg,
+                   stamp_lines(cfg, self.editor.cert, QDateTime.currentDateTime()),
+                   self.editor.image)
+
+
+class StampEditor(QWidget):
+    """Co ma być w pieczątce, z grafiką i podglądem."""
+    def __init__(self, cfg, cert):
+        super().__init__()
+        self.cert, self.image = cert, QImage(IMAGE)
+        self.has_image = cfg["image"] and not self.image.isNull()
+        self.new_image = False
+        layout = QVBoxLayout(self)
+        layout.setSpacing(6)
+        self.header = QPlainTextEdit(cfg["header"])
+        self.header.setFixedHeight(64)
+        self.header.setTabChangesFocus(True)
+        field(layout, "Nagłówek (można zostawić pusty)", self.header)
+        checks = QHBoxLayout()
+        self.checks = {}
+        for key, text in (("name", "Imię i nazwisko"), ("date", "Data i godzina"),
+                          ("issuer", "Wystawca"), ("serial", "Numer certyfikatu"),
+                          ("border", "Ramka")):
+            self.checks[key] = QCheckBox(text, checked=cfg[key])
+            checks.addWidget(self.checks[key])
+        checks.addStretch()
+        layout.addLayout(checks)
+        self.texts = {}
+        for key, text in (("extra", "Dodatkowy tekst, np. stanowisko lub firma"),
+                          ("reason", "Powód podpisu"), ("location", "Miejsce")):
+            self.texts[key] = QLineEdit(cfg[key])
+            field(layout, text, self.texts[key])
+
+        row = QHBoxLayout()
+        choose = button("Wybierz grafikę…", "open")
+        choose.clicked.connect(self.choose_image)
+        self.remove = button("Usuń grafikę")
+        self.remove.clicked.connect(self.remove_image)
+        self.position = QComboBox()
+        self.position.setAccessibleName("Położenie grafiki")
+        for key, text in (("left", "Z lewej strony"), ("right", "Z prawej strony"),
+                          ("background", "W tle (jasna)")):
+            self.position.addItem(text, key)
+        self.position.setCurrentIndex(max(self.position.findData(cfg["image_pos"]), 0))
+        row.addWidget(choose)
+        row.addWidget(self.remove)
+        row.addWidget(self.position)
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addWidget(label("Podgląd (w gotowym pliku krój i rozmiar mogą się "
+                               "nieznacznie różnić)", "muted"))
+        self.sample = StampSample(self)
+        layout.addWidget(self.sample, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch()
+        for signal in (self.header.textChanged, self.position.currentIndexChanged,
+                       *(c.toggled for c in self.checks.values()),
+                       *(t.textChanged for t in self.texts.values())):
+            signal.connect(lambda *_: self.sample.update())
+        self.refresh_buttons()
+
+    def refresh_buttons(self):
+        self.remove.setEnabled(self.has_image)
+        self.position.setEnabled(self.has_image)
+        if hasattr(self, "sample"):
+            self.sample.update()
+
+    def choose_image(self):
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Grafika do pieczątki", os.path.expanduser("~"),
+            "Obrazy (*.png *.jpg *.jpeg *.bmp *.webp *.svg)")
+        if name:
+            self.set_image(name)
+
+    def set_image(self, name):
+        image = QImage(name)
+        if image.isNull():
+            QMessageBox.critical(self, "Grafika", "Nie można odczytać tego obrazu.")
+            return
+        if max(image.width(), image.height()) > 800:
+            image = image.scaled(800, 800, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        self.image, self.has_image, self.new_image = image, True, True
+        self.refresh_buttons()
+
+    def remove_image(self):
+        self.has_image, self.new_image = False, False
+        self.refresh_buttons()
+
+    def config(self):
+        return {"header": self.header.toPlainText(),
+                **{k: c.isChecked() for k, c in self.checks.items()},
+                **{k: t.text() for k, t in self.texts.items()},
+                "image": self.has_image, "image_pos": self.position.currentData()}
+
+    def save_image(self):
+        """Kopia grafiki w ~/.config: oryginał można potem przenieść lub usunąć."""
+        if self.new_image:
+            os.makedirs(os.path.dirname(IMAGE), exist_ok=True)
+            self.image.save(IMAGE, "PNG")
+
+
 class Settings(QDialog):
     """Wszystkie ustawienia i podgląd certyfikatów w jednym oknie."""
-    def __init__(self, parent, ntp, server, suffix):
+    def __init__(self, parent, ntp, server, suffix, stamp, cert):
         super().__init__(parent)
         self.setWindowTitle("Ustawienia")
         body, buttons = dialog_shell(self, "Ustawienia")
@@ -651,7 +836,15 @@ class Settings(QDialog):
         box.addWidget(self.ntp)
         field(box, "Serwer czasu (NTP)", self.server)
         field(box, "Domyślny dopisek do nazwy", self.suffix)
-        body.addWidget(general)
+        box.addStretch()
+        general.setFrameShape(QFrame.Shape.NoFrame)
+        general.setProperty("role", "")
+        tabs = QTabWidget()
+        tabs.addTab(general, "Podpis")
+        self.stamp = StampEditor(stamp, cert)
+        tabs.addTab(self.stamp, "Pieczątka")
+        self.tabs = tabs
+        body.addWidget(tabs, 1)
 
         cards, box = card_frame("Czytnik i certyfikaty")
         top = QHBoxLayout()
@@ -668,7 +861,8 @@ class Settings(QDialog):
         scroll.setWidget(holder)
         scroll.setMinimumHeight(90)
         box.addWidget(scroll, 1)
-        body.addWidget(cards, 1)
+        cards.setProperty("role", "")
+        tabs.addTab(cards, "Czytnik i certyfikaty")
 
         cancel = button("Anuluj")
         save = button("Zapisz", kind="primary")
@@ -677,7 +871,7 @@ class Settings(QDialog):
         save.clicked.connect(self.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(save)
-        self.resize(680, 660)
+        self.resize(700, 720)
         # czytnik podłączony przy otwartym oknie zostanie wykryty sam
         self.probe = CardProbe(self, self.show_readers, 3000)
         self.refresh.clicked.connect(self.probe.probe)
@@ -1103,7 +1297,7 @@ class Picker(QDialog):
     def show_card(self, result):
         tone, title, sub, cert = card_summary(result)
         self.card.show_state(tone, title, sub)
-        self.view.name = cert["name"] if cert else "[imię i nazwisko]"
+        self.view.cert = cert or NO_CERT
         if cert is None:
             self.pin = None  # po wyjęciu karty PIN trzeba wpisać od nowa
         self.view.update()
@@ -1125,7 +1319,8 @@ class Picker(QDialog):
 
     def show_settings(self):
         dialog = Settings(self, self.time_source() == 1, self.server,
-                          load_config().get("suffix", "_podpisany"))
+                          load_config().get("suffix", "_podpisany"),
+                          self.view.cfg, self.view.cert)
         self.probe.stop()  # okno ustawień samo pyta o kartę
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self.probe.start()
@@ -1141,7 +1336,10 @@ class Picker(QDialog):
             self.time.button(0).setChecked(True)
         self.time_changed()
         self.suffix.setText(suffix)
-        save_config(ntp=ntp, server=self.server, suffix=suffix)
+        dialog.stamp.save_image()
+        save_config(ntp=ntp, server=self.server, suffix=suffix,
+                    stamp=dialog.stamp.config())
+        self.view.load_stamp()
 
     def show_help(self):
         QMessageBox.information(self, "Jak podpisać plik",
