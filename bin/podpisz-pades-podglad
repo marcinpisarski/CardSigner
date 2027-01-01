@@ -1715,7 +1715,7 @@ class Picker(QDialog):
             self.stop(key)
         self.path = self.shown = self.paths[self.index]
         number = f" ({self.index + 1}/{len(self.paths)})" if len(self.paths) > 1 else ""
-        self.setWindowTitle(tr("Podpis: ") + os.path.basename(self.path) + number)
+        self.setWindowTitle("CardSigner – " + os.path.basename(self.path) + number)
         self.filename.setText(os.path.basename(self.path))
         self.filename.setToolTip(html.escape(self.path))
         self.count, self.signed, self.out = 0, None, None

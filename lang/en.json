@@ -180,7 +180,6 @@
  "Dokumenty PDF (*.pdf *.PDF)": "PDF documents (*.pdf *.PDF)",
  "1. Włóż czytnik z kartą.\n2. Otwórz plik i wybierz stronę.\n3. Przeciągnij pieczątkę w wybrane miejsce. Rogami zmienisz jej rozmiar.\n4. Powiększ podgląd: dwa palce, Ctrl + kółko albo suwak. Przesuwaj dwoma palcami, prawym przyciskiem lub ikoną dłoni.\n5. „Podpisz dokument” i PIN.\n\nKilka błędnych PIN-ów blokuje kartę.": "1. Connect the reader with your card.\n2. Open a file and pick a page.\n3. Drag the stamp where you want it. Use its corners to resize.\n4. Zoom the preview: pinch, Ctrl + wheel or the slider. Pan with two fingers, the right button or the hand icon.\n5. “Sign document” and enter the PIN.\n\nA few wrong PINs block the card.",
  "<h3>CardSigner – Simple PDF Signing</h3><p>Wersja {0}<br>Autor: {1}</p><p>Podpis PAdES plików PDF kartą kryptograficzną.<br>Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>": "<h3>CardSigner – Simple PDF Signing</h3><p>Version {0}<br>Author: {1}</p><p>PAdES signing of PDF files with a smart card.<br>Uses: pyHanko, OpenSC, Poppler, Qt.</p>",
- "Podpis: ": "Sign: ",
  "sprawdzam podpisy w pliku…": "checking the file for signatures…",
  "Plik {0} z {1}": "File {0} of {1}",
  "ma już podpisy": "already signed",
