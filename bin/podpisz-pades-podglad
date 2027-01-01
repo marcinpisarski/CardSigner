@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -99,6 +99,12 @@ QPlainTextEdit, QComboBox {{ border: 1px solid #D1D5DB; border-radius: 10px;
     padding: 4px 8px; background: white; color: {INK}; }}
 QPlainTextEdit:focus, QComboBox:focus {{ border: 2px solid {ACCENT}; }}
 QComboBox {{ min-height: 30px; }}
+QComboBox::drop-down {{ border: 0; width: 28px; }}
+QComboBox::down-arrow {{ image: url(ARROW); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{ background: white; color: {INK};
+    border: 1px solid #D1D5DB; padding: 4px; outline: 0;
+    selection-background-color: #CCFBF1; selection-color: {INK}; }}
+QComboBox QAbstractItemView::item {{ min-height: 34px; padding: 0 8px; }}
 QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 12px; }}
 QTabBar::tab {{ padding: 8px 16px; color: {MUTED}; background: transparent;
     border-bottom: 2px solid transparent; }}
@@ -624,23 +630,46 @@ def cert_key(cert):
     return (cert["token"], cert["id"]) if cert else None
 
 
-def pick_certificate(result, wanted):
-    """Wybrany przez użytkownika, a bez wyboru ten domyślny."""
+def pick_certificate(result, wanted, explicit=False):
+    """Wybrany przez użytkownika, a bez wyboru ten domyślny. Zapamiętany z
+    poprzedniego uruchomienia, ale już wygasły, ustępuje ważnemu."""
     certs = usable_certificates(result)
+    default = next((c for c in certs if c["active"]), None)
     for c in certs:
         if cert_key(c) == wanted:
+            if c["expired"] and not explicit and default and not default["expired"]:
+                break
             return c
-    return next((c for c in certs if c["active"]), None)
+    return default
 
 
-def card_summary(result, wanted=None):
+def certificate_labels(certs):
+    """Opisy do listy wyboru. Zaczynają się od tego, co różni certyfikaty, bo
+    koniec długiego wiersza jest obcinany."""
+    names = len({c["name"] for c in certs}) > 1
+    issuers = len({c["issuer"] for c in certs}) > 1
+    labels = []
+    for c in certs:
+        parts = [f"{'Wygasł' if c['expired'] else 'Ważny do'} {c['to']}"]
+        if names:
+            parts.append(c["name"])
+        if not c.get("qualified", True):
+            parts.append("niekwalifikowany")
+        parts.append(f"nr …{c.get('serial', '')[-6:]}")
+        if issuers:
+            parts.append(c["issuer"])
+        labels.append(" · ".join(parts))
+    return labels
+
+
+def card_summary(result, wanted=None, explicit=False):
     """(stan, tytuł, opis, certyfikat) do paska stanu karty."""
     if "error" in result:
         return "bad", "Nie można sprawdzić czytnika", result["error"], None
     readers = result["readers"]
     if not readers:
         return "bad", "Czytnik nie jest podłączony", "Włóż czytnik z kartą.", None
-    c = pick_certificate(result, wanted)
+    c = pick_certificate(result, wanted, explicit)
     if c is not None:
         if c["expired"]:
             return "bad", "Certyfikat wygasł", f"{c['name']} · {c['to']}", c
@@ -1104,6 +1133,7 @@ class Picker(QDialog):
         cfg = load_config()
         card = cfg.get("card") or {}
         self.wanted = (card.get("token"), card.get("key_id"))
+        self.explicit = False
         self.preview = Preview(self.zoom_changed)
         self.view = self.preview.page
         self.view.when = self.signing_time
@@ -1379,22 +1409,27 @@ class Picker(QDialog):
             self.result_name.setText(f"{stem}{suffix}.pdf")
 
     def show_card(self, result):
-        tone, title, sub, cert = card_summary(result, self.wanted)
+        tone, title, sub, cert = card_summary(result, self.wanted, self.explicit)
         self.card_result = result
         self.card.show_state(tone, title, sub)
         self.view.cert = cert or NO_CERT
         self.cert = cert
         if cert is None or cert_key(cert) != self.pin_for:
             self.pin = None  # inna karta lub jej brak: PIN trzeba wpisać od nowa
-        certs = usable_certificates(result)
+        certs = sorted(usable_certificates(result), key=lambda c: c["expired"])
         self.chooser.clear()
-        for c in certs:
-            kind = "" if c["qualified"] else " (niekwalifikowany)"
-            self.chooser.addItem(f"{c['name']} · {c['issuer']}{kind}", cert_key(c))
+        for c, text in zip(certs, certificate_labels(certs)):
+            self.chooser.addItem(text, cert_key(c))
+            index = self.chooser.count() - 1
             self.chooser.setItemData(
-                self.chooser.count() - 1,
-                f"{c['name']}\n{c['issuer']}\nważny do {c['to']}\n{c['token']}",
+                index, f"{c['name']}\n{c['issuer']}\nważny {c.get('from', '?')} – "
+                f"{c['to']}\nnumer {c.get('serial', '?')}\n{c['token']}",
                 Qt.ItemDataRole.ToolTipRole)
+            if c["expired"]:
+                self.chooser.setItemData(index, QColor("#6B7280"),
+                                         Qt.ItemDataRole.ForegroundRole)
+        self.chooser.view().setMinimumWidth(
+            self.chooser.view().sizeHintForColumn(0) + 24)
         keys = [cert_key(c) for c in certs]
         self.chooser.setCurrentIndex(keys.index(cert_key(cert)) if cert else -1)
         self.chooser.setPlaceholderText("Wybierz certyfikat…")
@@ -1403,6 +1438,7 @@ class Picker(QDialog):
 
     def certificate_chosen(self, index):
         self.wanted = tuple(self.chooser.itemData(index))
+        self.explicit = True
         save_config(card={"token": self.wanted[0], "key_id": self.wanted[1]})
         self.show_card(self.card_result)
 
@@ -1859,7 +1895,14 @@ def apply_theme(app):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setFont(QFont("Noto Sans", 10))
-    app.setStyleSheet(STYLE)
+    # QSS przyjmuje obraz tylko z pliku, a własne ramki chowają strzałkę Fusion
+    arrow = os.path.expanduser("~/.cache/podpisz-pades-strzalka.svg")
+    os.makedirs(os.path.dirname(arrow), exist_ok=True)
+    with open(arrow, "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" '
+                f'viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="{INK}" '
+                'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    app.setStyleSheet(STYLE.replace("ARROW", arrow))
 
 
 def main():

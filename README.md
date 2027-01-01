@@ -5,7 +5,7 @@ certyfikatem EuroCert na Linuksie**. Daje okno z podglądem dokumentu, wyborem
 miejsca i treści pieczątki oraz pozycję w menu KDE. Podpis ma format
 PAdES-B-B (bez kwalifikowanego znacznika czasu).
 
-Wersja 1.3.0, autor: marcinpisarski.
+Wersja 1.3.1, autor: marcinpisarski.
 
 > **Ważne:** do obsługi karty EuroCert potrzebna jest **poprawka (patch)
 > biblioteki OpenSC**. Bez niej karta pokazuje certyfikaty i klucze, ale nie

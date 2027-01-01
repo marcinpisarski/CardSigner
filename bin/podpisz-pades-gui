@@ -26,16 +26,17 @@ def configured_card():
 
 
 def mark_active(readers):
-    """Certyfikat do podpisu: wskazany w konfiguracji, a bez wskazania jedyny
-    z przeznaczeniem „niezaprzeczalność” (kwalifikowany)."""
+    """Certyfikat do podpisu: wskazany w konfiguracji, a bez wskazania (lub gdy
+    wskazany wygasł) jedyny ważny z „niezaprzeczalnością” (kwalifikowany)."""
     wanted = configured_card()
     certs = [(r, c) for r in readers for c in r["certs"]]
-    if wanted:
-        found = [c for r, c in certs if (r["token"], c["id"]) == wanted]
-    else:
-        found = [c for _, c in certs if c["qualified"]]
-    if wanted and not found:  # zapamiętanej karty nie ma: wybór jak bez niej
-        found = [c for _, c in certs if c["qualified"]]
+    qualified = [c for _, c in certs if c["qualified"]]
+    valid = [c for c in qualified if not c.get("expired")]
+    chosen = [c for r, c in certs if (r["token"], c["id"]) == wanted]
+    if chosen and (not chosen[0].get("expired") or not valid):
+        found = chosen
+    else:  # stare certyfikaty zostają na karcie: liczą się tylko ważne
+        found = valid or qualified
     for _, c in certs:
         c["active"] = len(found) == 1 and c is found[0]
 
@@ -468,13 +469,15 @@ def terminal(args):
                 return
         except PdfError:
             break
-    certs = usable_certificates()
+    certs = sorted(usable_certificates(), key=lambda tc: tc[1]["expired"])
     if not certs:
         sys.exit("Brak certyfikatu: podłącz czytnik z kartą.")
     picked = [(t, c) for t, c in certs if c["active"]]
     if len(certs) > 1:
         for number, (t, c) in enumerate(certs, 1):
-            print(f"{number}. {c['name']} · {c['issuer']} · do {c['to']} · {t}")
+            state = "WYGASŁ" if c["expired"] else "ważny do"
+            print(f"{number}. {state} {c['to']} · {c['name']} · {c['issuer']} "
+                  f"· nr …{c['serial'][-6:]} · {t}")
         answer = input("Numer certyfikatu: ").strip()
         if not answer.isdigit() or not 0 < int(answer) <= len(certs):
             return
