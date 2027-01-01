@@ -146,7 +146,7 @@ Skrypt kopiuje program do `~/.local/bin`, grafiki do
 ## Użycie
 
 - menu prawego przycisku na pliku PDF: „CardSigner – Simple PDF Sign”
-- terminal: `podpisz-pades plik.pdf [wynik.pdf]`
+- terminal: `cardsigner plik.pdf [wynik.pdf]`
 
 W oknie można:
 
