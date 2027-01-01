@@ -1,0 +1,769 @@
+#!/usr/bin/python3
+"""Okno podpisu: miejsce pieczątki, opcje, PIN, postęp i podgląd wyniku.
+Użycie: podpisz-pades-podglad plik.pdf [...]"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+from PyQt6.QtCore import (QDateTime, QEvent, QPointF, QProcess,
+                          QProcessEnvironment, QRectF, QSize, Qt, QTimer, QUrl)
+from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QImage, QKeySequence,
+                         QPainter, QPen)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QDateTimeEdit,
+                             QDialog, QDialogButtonBox, QFileDialog,
+                             QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
+                             QLabel, QLineEdit, QMenuBar, QMessageBox,
+                             QProgressBar, QPushButton, QScrollArea, QSlider,
+                             QSpinBox, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout, QWidget)
+
+VERSION = "1.0.0"
+AUTHOR = "marcinpisarski"
+DPI = 110
+MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
+MAX_ZOOM = 6.0
+STAMP_W, STAMP_H = 200, 60  # domyślny rozmiar w punktach PDF
+CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
+SIGNER = os.path.expanduser("~/.local/bin/podpisz-pades-gui")
+DEFAULT_SERVER = "tempus1.gum.gov.pl"  # czas urzędowy (Główny Urząd Miar)
+
+
+def load_config():
+    try:
+        with open(CONFIG) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(**values):
+    cfg = {**load_config(), **values}
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w") as f:
+        json.dump(cfg, f)
+
+
+class Page(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.image, self.sel, self.start, self.drag = QImage(), None, None, None
+        self.points = None  # rozmiar strony w punktach PDF
+        self.locked = False  # po podpisaniu tylko oglądanie
+        self.hand = False  # tryb przesuwania lewym przyciskiem
+        self.preview, self.previous = None, None
+        self.grabGesture(Qt.GestureType.PinchGesture)
+        self.message = ""
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def set_image(self, image, dpi):
+        self.image, self.message = image, ""
+        self.points = (image.width() * 72 / dpi, image.height() * 72 / dpi)
+        self.update()
+
+    def clear(self, message):
+        self.image, self.points, self.message = QImage(), None, message
+        self.start = None
+        self.update()
+
+    def area(self):
+        """Prostokąt, w którym narysowana jest strona."""
+        return QRectF(0, 0, self.width(), self.height())
+
+    def fraction(self, pos):
+        a = self.area()
+        return QPointF(min(max((pos.x() - a.x()) / a.width(), 0), 1),
+                       min(max((pos.y() - a.y()) / a.height(), 0), 1))
+
+    def event(self, e):
+        # gest dwoma palcami na gładziku
+        if (e.type() == QEvent.Type.NativeGesture
+                and e.gestureType() == Qt.NativeGestureType.ZoomNativeGesture):
+            self.cancel_selection()
+            self.preview.set_zoom(self.preview.zoom * (1 + e.value()),
+                                  e.position() + QPointF(self.pos()))
+            return True
+        # to samo na ekranie dotykowym
+        if e.type() == QEvent.Type.Gesture:
+            pinch = e.gesture(Qt.GestureType.PinchGesture)
+            if pinch is not None:
+                self.cancel_selection()
+                anchor = self.preview.viewport().mapFromGlobal(pinch.centerPoint())
+                self.preview.set_zoom(self.preview.zoom * pinch.scaleFactor(), anchor)
+                return True
+        return super().event(e)
+
+    def cancel_selection(self):
+        """Pierwszy palec zdążył zacząć prostokąt: przywracamy poprzedni."""
+        if self.start is not None:
+            self.sel, self.start = self.previous, None
+            self.update()
+
+    def set_hand(self, hand):
+        self.hand = hand
+        self.update_cursor()
+
+    def update_cursor(self):
+        self.setCursor(Qt.CursorShape.OpenHandCursor if self.hand or self.locked
+                       else Qt.CursorShape.CrossCursor)
+
+    def mousePressEvent(self, e):
+        left = e.button() == Qt.MouseButton.LeftButton
+        pan = (e.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton)
+               or left and (self.hand or self.locked))
+        if pan:
+            self.drag = e.globalPosition()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif left and not self.image.isNull():
+            self.previous = self.sel
+            self.start = self.fraction(e.position())
+            self.sel = QRectF(self.start, self.start)
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.drag is not None:
+            delta = e.globalPosition() - self.drag
+            self.drag = e.globalPosition()
+            for bar, step in ((self.preview.horizontalScrollBar(), delta.x()),
+                              (self.preview.verticalScrollBar(), delta.y())):
+                bar.setValue(bar.value() - round(step))
+        elif self.start is not None:
+            self.sel = QRectF(self.start, self.fraction(e.position())).normalized()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag is not None:
+            self.drag = None
+            self.update_cursor()
+            return
+        if self.start is None:
+            return
+        a = self.area()
+        if self.sel.width() * a.width() < 15 or self.sel.height() * a.height() < 10:
+            # samo kliknięcie: domyślny rozmiar, lewy górny róg w miejscu kursora
+            w = min(STAMP_W / self.points[0], 1)
+            h = min(STAMP_H / self.points[1], 1)
+            self.sel = QRectF(min(self.start.x(), 1 - w), min(self.start.y(), 1 - h), w, h)
+        self.start = None
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        a = self.area()
+        if self.image.isNull():
+            p.drawText(a, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       self.message)
+            return
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(a, self.image)
+        if self.sel is not None and not self.locked:
+            r = QRectF(a.x() + self.sel.x() * a.width(), a.y() + self.sel.y() * a.height(),
+                       self.sel.width() * a.width(), self.sel.height() * a.height())
+            p.fillRect(r, QColor(30, 110, 220, 60))
+            p.setPen(QPen(QColor(30, 110, 220), 2))
+            p.drawRect(r)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Podpis")
+
+
+class Preview(QScrollArea):
+    """Przewijany podgląd z powiększaniem. zoom = 1 to cała strona w oknie."""
+    def __init__(self, changed):
+        super().__init__()
+        self.page, self.zoom, self.changed = Page(), 1.0, changed
+        self.page.preview = self
+        self.setWidget(self.page)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(300, 400)
+
+    def layout_page(self):
+        room = self.maximumViewportSize()
+        if self.page.image.isNull():
+            self.page.resize(room)
+        else:
+            fit = self.page.image.size().scaled(room, Qt.AspectRatioMode.KeepAspectRatio)
+            self.page.resize(QSize(round(fit.width() * self.zoom),
+                                   round(fit.height() * self.zoom)))
+        self.changed()
+
+    def set_zoom(self, zoom, anchor=None):
+        zoom = min(max(zoom, 1.0), MAX_ZOOM)
+        view = self.viewport()
+        anchor = anchor or QPointF(view.width() / 2, view.height() / 2)
+        pos = self.page.pos()
+        fx = (anchor.x() - pos.x()) / max(self.page.width(), 1)
+        fy = (anchor.y() - pos.y()) / max(self.page.height(), 1)
+        self.zoom = zoom
+        self.layout_page()
+        self.horizontalScrollBar().setValue(round(fx * self.page.width() - anchor.x()))
+        self.verticalScrollBar().setValue(round(fy * self.page.height() - anchor.y()))
+
+    def fit_width(self):
+        if not self.page.image.isNull():
+            fit = self.page.image.size().scaled(self.maximumViewportSize(),
+                                                Qt.AspectRatioMode.KeepAspectRatio)
+            bar = self.verticalScrollBar().sizeHint().width()
+            self.set_zoom((self.maximumViewportSize().width() - bar) / fit.width())
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.set_zoom(self.zoom * 1.25 ** (e.angleDelta().y() / 120), e.position())
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.layout_page()
+
+
+class Settings(QDialog):
+    """Wszystkie ustawienia i podgląd certyfikatów w jednym oknie."""
+    def __init__(self, parent, ntp, server, suffix):
+        super().__init__(parent)
+        self.setWindowTitle("Ustawienia")
+        self.process, self.last = None, None
+        self.ntp = QCheckBox("Czas podpisu z serwera")
+        self.ntp.setChecked(ntp)
+        self.server = QLineEdit(server)
+        self.suffix = QLineEdit(suffix)
+        general = QGroupBox("Podpis")
+        form = QFormLayout(general)
+        form.addRow(self.ntp)
+        form.addRow("Serwer czasu (NTP):", self.server)
+        form.addRow("Domyślny dopisek do nazwy:", self.suffix)
+
+        card = QGroupBox("Czytnik i certyfikaty")
+        box = QVBoxLayout(card)
+        self.reader = QLabel("Sprawdzam czytnik…")
+        self.tree = QTreeWidget(rootIsDecorated=False)
+        self.tree.setHeaderLabels(["Właściciel", "Wystawca", "Ważny od",
+                                   "Ważny do", "Uwagi"])
+        self.refresh = QPushButton("Odśwież")
+        self.refresh.clicked.connect(self.probe)
+        box.addWidget(self.reader)
+        box.addWidget(self.tree)
+        box.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        buttons = QDialogButtonBox()
+        buttons.addButton("Zapisz", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("Anuluj", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(general)
+        layout.addWidget(card, 1)
+        layout.addWidget(buttons)
+        self.resize(760, 430)
+        # czytnik podłączony przy otwartym oknie zostanie wykryty sam
+        self.timer = QTimer(self, interval=3000)
+        self.timer.timeout.connect(self.probe)
+        self.timer.start()
+        self.probe()
+
+    def probe(self):
+        if self.process is not None:
+            return
+        self.process = QProcess(self)
+        self.process.finished.connect(lambda *_: self.probed())
+        self.process.errorOccurred.connect(
+            lambda e: e == QProcess.ProcessError.FailedToStart and self.probed())
+        self.process.start(SIGNER, ["--certs"])
+
+    def probed(self):
+        output = bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+        self.process = None
+        try:
+            result = json.loads(output.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            result = {"error": "Brak odpowiedzi modułu karty."}
+        if result != self.last:
+            self.last = result
+            self.show_readers(result)
+
+    def show_readers(self, result):
+        self.tree.clear()
+        if "error" in result:
+            self.reader.setText(f"✖ Nie można sprawdzić czytnika: {result['error']}")
+            return
+        lines, active, cards = [], False, False
+        for r in result["readers"]:
+            if r.get("error"):
+                state = f"nie można odczytać karty ({r['error']})"
+            elif r["token"] is None:
+                state = "brak karty"
+            else:
+                state, cards = f"karta: {r['token']}", True
+            lines.append(f"✔ Czytnik podłączony: {r['name']} ({state})")
+            for c in r["certs"]:
+                note = "używany do podpisu" if c["active"] else ""
+                if c["expired"]:
+                    note = (note + ", wygasł").lstrip(", ")
+                active = active or c["active"]
+                self.tree.addTopLevelItem(QTreeWidgetItem(
+                    [c["name"], c["issuer"], c["from"], c["to"], note]))
+        if cards and not active:
+            lines.append("Na karcie nie ma certyfikatu, którym podpisuje program.")
+        self.reader.setText("\n".join(lines) or "✖ Czytnik nie jest podłączony.")
+        for column in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(column)
+
+    def done(self, code):
+        self.timer.stop()
+        if self.process is not None:
+            self.process.finished.disconnect()
+            self.process.kill()
+            self.process.waitForFinished(1000)
+            self.process = None
+        super().done(code)
+
+
+class Picker(QDialog):
+    def __init__(self, paths, tmp):
+        super().__init__()
+        self.paths, self.index, self.tmp = list(paths), 0, tmp
+        self.path = self.shown = None
+        self.pin, self.process, self.locked = None, None, False
+        self.jobs, self.count, self.signed = {}, 0, None
+        self.dpi, self.out = 0, None
+        self.preview = Preview(self.zoom_changed)
+        self.view = self.preview.page
+        self.pages = QSpinBox(minimum=1, maximum=1)
+        prev, nxt = QPushButton("◀"), QPushButton("▶")
+        prev.clicked.connect(self.pages.stepDown)
+        nxt.clicked.connect(self.pages.stepUp)
+        self.pages.valueChanged.connect(self.show_page)
+        ok = QPushButton("Podpisz tutaj")
+        plain = QPushButton("Bez pieczątki")
+        cancel = QPushButton("Anuluj")
+        following = QPushButton("Następny plik ▶")
+        following.clicked.connect(self.next_file)
+        following.hide()
+        self.ok, self.plain, self.cancel, self.following = ok, plain, cancel, following
+        ok.clicked.connect(self.choose)
+        plain.clicked.connect(self.no_stamp)
+        cancel.clicked.connect(self.reject)
+        self.prev, self.nxt = prev, nxt
+        minus, plus, fit = QPushButton("−"), QPushButton("+"), QPushButton("Cała strona")
+        minus.setToolTip("Pomniejsz")
+        plus.setToolTip("Powiększ")
+        self.slider = QSlider(Qt.Orientation.Horizontal, minimum=100,
+                              maximum=round(MAX_ZOOM * 100))
+        self.slider.valueChanged.connect(lambda v: self.preview.set_zoom(v / 100))
+        hand = QPushButton("✋ Przesuwanie", checkable=True)
+        hand.setToolTip("Lewy przycisk przesuwa stronę zamiast zaznaczać")
+        hand.toggled.connect(self.view.set_hand)
+        minus.clicked.connect(lambda: self.preview.set_zoom(self.preview.zoom / 1.25))
+        plus.clicked.connect(lambda: self.preview.set_zoom(self.preview.zoom * 1.25))
+        fit.clicked.connect(lambda: self.preview.set_zoom(1))
+        self.percent = QLabel("100%")
+        self.percent.setMinimumWidth(45)
+        self.percent.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        cfg = load_config()
+        self.suffix = QLineEdit(cfg.get("suffix", "_podpisany"))
+        self.own_date = QCheckBox("Własna data podpisu:")
+        self.date = QDateTimeEdit(QDateTime.currentDateTime(), calendarPopup=True)
+        self.date.setDisplayFormat("dd.MM.yyyy HH:mm")
+        self.date.setEnabled(False)
+        self.own_date.toggled.connect(self.date.setEnabled)
+        self.ntp = QCheckBox("Czas podpisu z serwera:")
+        self.server = QLineEdit(cfg.get("server") or DEFAULT_SERVER)
+        self.ntp.toggled.connect(self.server.setEnabled)
+        self.ntp.setChecked(bool(cfg.get("ntp")))
+        self.server.setEnabled(self.ntp.isChecked())
+        # czas z serwera i własna data wykluczają się
+        self.ntp.toggled.connect(lambda on: on and self.own_date.setChecked(False))
+        self.own_date.toggled.connect(lambda on: on and self.ntp.setChecked(False))
+        self.clean = QCheckBox("Usuń właściwości pliku (autor, tytuł, daty, program)")
+        self.status = QLabel(wordWrap=True)
+        self.progress = QProgressBar(minimum=0, maximum=0, textVisible=False)
+        self.progress.hide()
+
+        naming = QHBoxLayout()
+        naming.addWidget(QLabel("Dopisek do nazwy:"))
+        naming.addWidget(self.suffix, 1)
+        naming.addWidget(self.own_date)
+        naming.addWidget(self.date)
+
+        bar = QHBoxLayout()
+        self.total = QLabel()
+        for w in (prev, self.pages, self.total, nxt):
+            bar.addWidget(w)
+        bar.addStretch()
+        zooming = QHBoxLayout()
+        zooming.addWidget(minus)
+        zooming.addWidget(self.slider, 1)
+        for w in (plus, self.percent, fit, hand):
+            zooming.addWidget(w)
+        for w in (ok, plain, following, cancel):
+            bar.addWidget(w)
+        layout = QVBoxLayout(self)
+        layout.setMenuBar(self.make_menu())
+        layout.addWidget(QLabel("Przeciągnij prostokąt albo kliknij w miejscu podpisu. "
+                                "Powiększanie: dwa palce lub Ctrl + kółko. "
+                                "Przesuwanie: prawy przycisk.", wordWrap=True))
+        layout.addWidget(self.preview, 1)
+        layout.addLayout(zooming)
+        layout.addLayout(naming)
+        clock = QHBoxLayout()
+        clock.addWidget(self.ntp)
+        clock.addWidget(self.server, 1)
+        layout.addLayout(clock)
+        layout.addWidget(self.clean)
+        layout.addWidget(self.status)
+        layout.addWidget(self.progress)
+        layout.addLayout(bar)
+        # Enter w polu tekstowym nie może przypadkiem uruchomić przycisku
+        for button in (prev, nxt, minus, plus, fit, hand, ok, plain,
+                       following, cancel):
+            button.setAutoDefault(False)
+        self.options = (self.suffix, self.own_date, self.date, self.ntp,
+                        self.server)
+        self.resize(800, 950)
+        for keys, call in (
+                (("Ctrl++", "Ctrl+="),
+                 lambda: self.preview.set_zoom(self.preview.zoom * 1.25)),
+                (("Ctrl+-",), lambda: self.preview.set_zoom(self.preview.zoom / 1.25)),
+                (("Ctrl+0",), lambda: self.preview.set_zoom(1)),
+                (("Ctrl+2",), self.preview.fit_width)):
+            action = QAction(self)
+            action.setShortcuts([QKeySequence(k) for k in keys])
+            action.triggered.connect(lambda _=False, call=call: call())
+            self.addAction(action)
+        if self.paths:
+            self.load_file()
+        else:
+            self.view.clear("Wybierz plik: menu Pliki → Otwórz…")
+            self.update_state()
+
+    # --- menu ---
+    def make_menu(self):
+        menu = QMenuBar()
+
+        def item(parent, text, call, shortcut=None):
+            action = parent.addAction(text)
+            if shortcut:
+                action.setShortcut(QKeySequence(shortcut))
+            action.triggered.connect(lambda _=False: call())
+            return action
+
+        files = menu.addMenu("&Pliki")
+        self.open_action = item(files, "Otwórz…", self.open_files, "Ctrl+O")
+        self.next_action = item(files, "Następny plik", self.next_file)
+        files.addSeparator()
+        self.sign_action = item(files, "Podpisz tutaj", self.choose)
+        self.plain_action = item(files, "Podpisz bez pieczątki", self.no_stamp)
+        self.folder_action = item(files, "Pokaż folder z podpisanym plikiem",
+                                  self.open_folder)
+        files.addSeparator()
+        item(files, "Zamknij", self.reject, "Ctrl+Q")
+
+        self.settings_action = item(menu, "&Ustawienia", self.show_settings, "Ctrl+,")
+
+        help_menu = menu.addMenu("P&omoc")
+        item(help_menu, "Jak podpisać plik", self.show_help, "F1")
+        item(help_menu, "O programie", self.show_about)
+        return menu
+
+    def open_files(self):
+        if self.process is not None:
+            return
+        start = os.path.dirname(self.path) if self.path else os.path.expanduser("~")
+        names, _ = QFileDialog.getOpenFileNames(self, "Pliki do podpisania", start,
+                                                "Dokumenty PDF (*.pdf *.PDF)")
+        if names:
+            self.paths, self.index = names, 0
+            self.load_file()
+
+    def open_folder(self):
+        if self.out:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.out)))
+
+    def show_settings(self):
+        dialog = Settings(self, self.ntp.isChecked(), self.server.text(),
+                          load_config().get("suffix", "_podpisany"))
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()  # pola zostają do końca tej metody
+        if not accepted:
+            return
+        server = dialog.server.text().strip() or DEFAULT_SERVER
+        suffix = dialog.suffix.text().strip()
+        ntp = dialog.ntp.isChecked()
+        self.ntp.setChecked(ntp)
+        self.server.setText(server)
+        self.suffix.setText(suffix)
+        save_config(ntp=ntp, server=server, suffix=suffix)
+
+    def show_help(self):
+        QMessageBox.information(self, "Jak podpisać plik",
+            "1. Włóż czytnik z kartą.\n"
+            "2. Otwórz plik i wybierz stronę.\n"
+            "3. Powiększ podgląd: dwa palce, Ctrl + kółko albo suwak. Przesuwaj "
+            "dwoma palcami, prawym przyciskiem lub w trybie „Przesuwanie”.\n"
+            "4. Kliknij w miejscu podpisu albo przeciągnij prostokąt.\n"
+            "5. „Podpisz tutaj” i PIN.\n\n"
+            "Kilka błędnych PIN-ów blokuje kartę.")
+
+    def show_about(self):
+        QMessageBox.about(self, "O programie",
+            f"<h3>Podpisz kwalifikowanie (PAdES)</h3>"
+            f"<p>Wersja {VERSION}<br>Autor: {AUTHOR}</p>"
+            "<p>Podpis kwalifikowany plików PDF kartą EuroCert.<br>"
+            "Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>")
+
+    # --- wczytywanie w tle ---
+    def run(self, key, program, args, done):
+        """Uruchamia program w tle; nowe zadanie o tym samym kluczu zastępuje stare."""
+        self.stop(key)
+        process = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("LC_ALL", "C.UTF-8")
+        process.setProcessEnvironment(env)
+        self.jobs[key] = process
+
+        def finish(ok):
+            if self.jobs.get(key) is not process:
+                return
+            del self.jobs[key]
+            done(ok, bytes(process.readAllStandardOutput()).decode(errors="replace"))
+            self.update_state()
+
+        process.finished.connect(lambda code, status: finish(
+            code == 0 and status == QProcess.ExitStatus.NormalExit))
+        process.errorOccurred.connect(
+            lambda e: e == QProcess.ProcessError.FailedToStart and finish(False))
+        process.start(program, args)
+        process.closeWriteChannel()
+
+    def stop(self, key):
+        process = self.jobs.pop(key, None)
+        if process is not None:
+            process.kill()
+            process.waitForFinished(1000)
+
+    def load_file(self):
+        for key in list(self.jobs):
+            self.stop(key)
+        self.path = self.shown = self.paths[self.index]
+        number = f" ({self.index + 1}/{len(self.paths)})" if len(self.paths) > 1 else ""
+        self.setWindowTitle("Podpis: " + os.path.basename(self.path) + number)
+        self.count, self.signed, self.out = 0, None, None
+        self.view.locked, self.view.sel = False, None
+        self.view.update_cursor()
+        self.total.setText("z ?")
+        self.status.clear()
+        self.following.hide()
+        self.cancel.setText("Anuluj")
+        self.clean.setChecked(False)
+        self.clean.setText("Usuń właściwości: sprawdzam podpisy w pliku…")
+        self.preview.zoom = 1.0
+        self.loading()
+        self.run("info", "pdfinfo", [self.path], self.got_info)
+        self.run("sig", "pdfsig", [self.path], self.got_signatures)
+        self.update_state()
+
+    def loading(self):
+        self.dpi = 0
+        self.view.clear("Trwa wczytywanie podglądu…")
+        self.preview.layout_page()
+
+    def got_info(self, ok, output):
+        pages = [l.split()[1] for l in output.splitlines() if l.startswith("Pages:")]
+        if not ok or not pages:
+            self.view.clear("Nie można wyświetlić tego pliku.")
+            return
+        self.count = int(pages[0])
+        self.pages.blockSignals(True)
+        self.pages.setMaximum(self.count)
+        self.pages.setValue(self.count)
+        self.pages.blockSignals(False)
+        self.total.setText(f"z {self.count}")
+        self.render(DPI)
+
+    def got_signatures(self, ok, output):
+        self.signed = "Signature #" in output
+        self.clean.setText(
+            "Usuń właściwości: niedostępne, plik ma już podpisy" if self.signed
+            else "Usuń właściwości pliku (autor, tytuł, daty, program)")
+
+    def render(self, dpi):
+        page = self.pages.value()
+        base = os.path.join(self.tmp, f"p{page}-{dpi}-{abs(hash(self.shown))}")
+
+        def done(ok, _=""):
+            image = QImage(base + ".png") if ok else QImage()
+            if image.isNull():
+                if self.view.image.isNull():
+                    self.view.clear("Nie można wyświetlić tej strony.")
+                return
+            self.dpi = dpi
+            self.view.set_image(image, dpi)
+            self.preview.layout_page()
+
+        self.stop("render")
+        if os.path.exists(base + ".ok"):
+            done(True)
+            return
+
+        def finished(ok, _):
+            if ok:
+                open(base + ".ok", "w").close()  # plik PNG jest kompletny
+            done(ok)
+
+        self.run("render", "pdftoppm",
+                 ["-f", str(page), "-l", str(page), "-r", str(dpi), "-cropbox",
+                  "-png", "-singlefile", self.shown, base], finished)
+
+    def zoom_changed(self):
+        """Po powiększeniu dorysowuje ostrzejszy obraz strony."""
+        if not hasattr(self, "percent"):
+            return
+        self.percent.setText(f"{self.preview.zoom * 100:.0f}%")
+        self.slider.blockSignals(True)
+        self.slider.setValue(round(self.preview.zoom * 100))
+        self.slider.blockSignals(False)
+        if self.view.image.isNull() or "render" in self.jobs:
+            return
+        need = (self.view.width() * self.devicePixelRatioF() * 72
+                / self.view.points[0])
+        dpi = min(DPI * -(-int(need) // DPI), MAX_DPI)
+        if self.preview.zoom > 1 and dpi > self.dpi:
+            self.render(dpi)
+
+    def update_state(self):
+        busy = self.process is not None
+        done = self.out is not None
+        ready = not busy and not done and not self.locked
+        known = self.count > 0 and self.signed is not None
+        stamp = ready and known and not self.view.image.isNull()
+        self.ok.setEnabled(stamp)
+        self.sign_action.setEnabled(stamp)
+        self.plain.setEnabled(ready and known)
+        self.plain_action.setEnabled(ready and known)
+        for w in self.options:
+            w.setEnabled(not busy and not done)
+        self.date.setEnabled(self.own_date.isEnabled() and self.own_date.isChecked())
+        self.server.setEnabled(self.ntp.isEnabled() and self.ntp.isChecked())
+        self.settings_action.setEnabled(not busy)
+        self.clean.setEnabled(not busy and not done and self.signed is False)
+        for w in (self.pages, self.prev, self.nxt):
+            w.setEnabled(not busy and self.count > 1)
+        self.cancel.setEnabled(not busy)
+        self.open_action.setEnabled(not busy)
+        more = self.index + 1 < len(self.paths)
+        self.next_action.setEnabled(not busy and more)
+        self.folder_action.setEnabled(done)
+        self.progress.setVisible(busy or bool(self.jobs))
+
+    def set_busy(self, busy):
+        self.view.setEnabled(not busy)
+        self.update_state()
+
+    def next_file(self):
+        if self.process is None and self.index + 1 < len(self.paths):
+            self.index += 1
+            self.load_file()
+
+    def show_page(self):
+        self.view.sel = None
+        self.loading()
+        self.render(DPI)
+        self.update_state()
+
+    def choose(self):
+        s = self.view.sel
+        if s is None:
+            QMessageBox.information(self, "Podpis", "Najpierw zaznacz miejsce na stronie.")
+            return
+        # rozmiary w punktach tak, jak strona jest wyświetlana
+        w, h = self.view.points
+        self.finish({"page": self.pages.value() - 1, "u": s.x(), "v": s.y(),
+                     "width": s.width() * w, "height": s.height() * h})
+
+    def no_stamp(self):
+        self.finish({})
+
+    def finish(self, place):
+        date = (self.date.dateTime().toString("yyyy-MM-ddTHH:mm:ss")
+                if self.own_date.isChecked() else None)
+        server = self.server.text().strip() or DEFAULT_SERVER
+        # własna data jest jednorazowa: nie wyłącza zapamiętanej synchronizacji
+        ntp = load_config().get("ntp", False) if date else self.ntp.isChecked()
+        save_config(ntp=bool(ntp), server=server)
+        self.sign({**place, "ntp": server if self.ntp.isChecked() else None,
+                   "suffix": self.suffix.text().strip(), "date": date,
+                   "clean": self.clean.isChecked()})
+
+    def sign(self, options):
+        pin = self.pin
+        if pin is None:
+            pin, accepted = QInputDialog.getText(
+                self, "PIN do karty", "PIN do karty:", QLineEdit.EchoMode.Password)
+            if not accepted or not pin:
+                return
+        self.entered = pin
+        self.status.setText("Podpisywanie… nie wyjmuj karty.")
+        self.process = QProcess(self)
+        self.set_busy(True)
+        self.process.finished.connect(lambda *_: self.done_signing())
+        self.process.errorOccurred.connect(
+            lambda e: e == QProcess.ProcessError.FailedToStart
+            and self.done_signing())
+        self.process.start(SIGNER, ["--sign", self.path])
+        self.process.write(json.dumps({"pin": pin, "options": options}).encode())
+        self.process.closeWriteChannel()
+
+    def done_signing(self):
+        output = bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+        errors = bytes(self.process.readAllStandardError()).decode(errors="replace")
+        self.process = None
+        try:
+            result = json.loads(output.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            result = {"error": "other", "text": errors[-600:] or "Brak odpowiedzi."}
+        self.set_busy(False)
+        if "out" in result:
+            self.pin = self.entered
+            self.show_result(result["out"])
+            return
+        self.pin = None  # nigdy nie ponawiamy automatycznie tym samym PIN-em
+        if result["error"] == "pin":
+            text = ("Błędny PIN. Nic nie zostało podpisane.\n\nKarta blokuje się "
+                    "po kilku błędnych próbach. Jeśli nie masz pewności, przerwij.")
+        elif result["error"] == "locked":
+            text = ("PIN jest zablokowany. Nie próbuj ponownie, "
+                    "skontaktuj się z EuroCert.")
+            self.locked = True
+        else:
+            text = result["text"]
+        self.update_state()
+        self.status.setText("Nie podpisano.")
+        QMessageBox.critical(self, "Podpis", text)
+
+    def show_result(self, out):
+        self.shown = self.out = out
+        self.view.locked = True
+        self.view.update_cursor()
+        self.show_page()
+        self.status.setText(f"✔ Podpisano. Zapisano: {out}")
+        self.cancel.setText("Zamknij")
+        self.following.setVisible(self.index + 1 < len(self.paths))
+
+    def reject(self):
+        if self.process is None:  # w trakcie podpisu nie zamykamy okna
+            for key in list(self.jobs):
+                self.stop(key)
+            super().reject()
+
+
+def main():
+    app = QApplication(sys.argv[:1])
+    paths = [os.path.abspath(p) for p in sys.argv[1:]]
+    with tempfile.TemporaryDirectory() as tmp:
+        Picker(paths, tmp).exec()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

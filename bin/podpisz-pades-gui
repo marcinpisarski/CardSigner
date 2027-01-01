@@ -1,0 +1,353 @@
+#!/home/marcin/.local/pyhanko-eurocert/bin/python
+"""Okienkowy podpis PAdES kartą EuroCert. Użycie: podpisz-pades-gui plik.pdf [...]"""
+import os
+import sys
+
+PICKER = os.path.expanduser("~/.local/bin/podpisz-pades-podglad")
+if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
+                                                    ["--certs"]):
+    os.execv(PICKER, [PICKER, *sys.argv[1:]])  # okno od razu, bez importu pyHanko
+
+import json
+
+LIB = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
+TOKEN = "ETYKIETA_KARTY"
+KEY_ID = bytes.fromhex("00")  # identyfikator certyfikatu
+
+
+def list_certificates():
+    """Czytniki, karty i certyfikaty. Tylko dane publiczne: bez PIN-u."""
+    import pkcs11
+    from asn1crypto import x509
+    readers = []
+    for slot in pkcs11.lib(LIB).get_slots():
+        if "hotplug" in slot.slot_description.lower():
+            continue
+        reader = {"name": slot.slot_description.strip(), "token": None, "certs": []}
+        readers.append(reader)
+        try:
+            token = slot.get_token()
+            reader["token"] = token.label.strip()
+            with token.open() as session:
+                for obj in session.get_objects(
+                        {pkcs11.Attribute.CLASS: pkcs11.ObjectClass.CERTIFICATE}):
+                    cert = x509.Certificate.load(obj[pkcs11.Attribute.VALUE])
+                    validity = cert["tbs_certificate"]["validity"]
+                    reader["certs"].append({
+                        "name": cert.subject.native.get("common_name", "?"),
+                        "issuer": cert.issuer.native.get("common_name", "?"),
+                        "from": validity["not_before"].native.strftime("%d.%m.%Y"),
+                        "to": validity["not_after"].native.strftime("%d.%m.%Y"),
+                        "expired": validity["not_after"].native.timestamp() < time.time(),
+                        "active": (reader["token"] == TOKEN
+                                   and obj[pkcs11.Attribute.ID] == KEY_ID)})
+        except pkcs11.exceptions.TokenNotPresent:
+            pass
+        except Exception as e:
+            reader["error"] = type(e).__name__
+    return {"readers": readers}
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--certs"]:
+    import time
+    try:
+        print(json.dumps(list_certificates()))
+    except Exception as e:
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+    sys.exit()
+
+import getpass
+import io
+import socket
+import struct
+import time
+import warnings
+from datetime import datetime
+
+warnings.filterwarnings("ignore")
+
+import pikepdf
+import pkcs11
+import tzlocal
+from pyhanko.config.pkcs11 import TokenCriteria
+from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+from pyhanko.pdf_utils.misc import PdfError
+from pyhanko.pdf_utils.reader import PdfFileReader
+from pyhanko.pdf_utils.writer import copy_into_new_writer
+from pyhanko.sign import signers
+from pyhanko.sign.signers import pdf_signer
+from pyhanko.pdf_utils.font.opentype import GlyphAccumulatorFactory
+from pyhanko.pdf_utils.text import TextBoxStyle
+from pyhanko.sign.fields import (SigFieldSpec, SigSeedSubFilter, VisibleSigSettings,
+                                 enumerate_sig_fields)
+from pyhanko.stamp import TextStampStyle
+from pyhanko.sign.pkcs11 import PKCS11Signer, open_pkcs11_session
+
+FONT = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
+
+
+CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
+
+
+def saved_server():
+    """Serwer czasu zapamiętany w oknie podglądu; None = zegar komputera."""
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+        return cfg.get("server") if cfg.get("ntp") else None
+    except (OSError, ValueError):
+        return None
+
+
+def server_time(server, attempts=3):
+    """Aktualny czas z serwera NTP (SNTP, UDP 123), z ponowieniem."""
+    for left in range(attempts - 1, -1, -1):
+        try:
+            return query_time(server)
+        except ValueError:
+            if not left:
+                raise
+            time.sleep(1)
+
+
+def query_time(server):
+    nonce = os.urandom(8)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(5)
+            sock.connect((server, 123))
+            start = time.monotonic()
+            sock.send(b"\x23" + bytes(39) + nonce)
+            reply = sock.recv(512)
+            delay = (time.monotonic() - start) / 2
+        if (len(reply) < 48 or reply[24:32] != nonce or reply[0] & 7 != 4
+                or reply[0] >> 6 == 3 or not 0 < reply[1] < 16):
+            raise OSError("nieprawidłowa odpowiedź")
+    except OSError as e:
+        raise ValueError(f"Nie można pobrać czasu z serwera {server}: {e}")
+    seconds, fraction = struct.unpack("!II", reply[40:48])
+    stamp = seconds - 2208988800 + fraction / 2**32 + delay
+    if seconds < 2**31:  # kolejna era NTP (po 2036 r.)
+        stamp += 2**32
+    return datetime.fromtimestamp(stamp, tzlocal.get_localzone())
+
+
+def check_validity(signer, when, what):
+    validity = signer.signing_cert["tbs_certificate"]["validity"]
+    start = validity["not_before"].native
+    end = validity["not_after"].native
+    if not start <= when <= end:
+        raise ValueError(
+            f"{what} ({when:%d.%m.%Y}) jest poza okresem ważności certyfikatu "
+            f"({start:%d.%m.%Y} - {end:%d.%m.%Y}).")
+
+
+def clean_properties(data):
+    """Przepisuje niepodpisany PDF bez właściwości (autor, tytuł, daty, XMP)."""
+    with pikepdf.open(io.BytesIO(data)) as pdf:
+        if "/Info" in pdf.trailer:
+            del pdf.trailer["/Info"]
+        for obj in pdf.objects:
+            if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
+                for key in ("/Metadata", "/PieceInfo", "/LastModified", "/Thumb"):
+                    if key in obj:
+                        del obj[key]
+        out = io.BytesIO()
+        pdf.save(out)
+    return out.getvalue()
+
+
+def set_signing_time(when):
+    """pyHanko nie ma na to parametru: podstawiamy czas w sesji podpisu."""
+    original = pdf_signer.PdfSigningSession.__init__
+
+    def patched(self, *args, **kwargs):
+        kwargs["system_time"] = when
+        original(self, *args, **kwargs)
+
+    pdf_signer.PdfSigningSession.__init__ = patched
+    return original
+
+
+def next_field_name(data):
+    """SignatureN: N to numer kolejnego podpisu; zajęte nazwy są pomijane."""
+    reader = PdfFileReader(io.BytesIO(data), strict=False)
+    taken = {name for name, _, _ in enumerate_sig_fields(reader)}
+    number = len(reader.embedded_signatures) + 1
+    while f"Signature{number}" in taken:
+        number += 1
+    return f"Signature{number}"
+
+
+def output_path(path, suffix="_podpisany"):
+    base = os.path.splitext(path)[0] + suffix.replace("/", "_")
+    out, n = base + ".pdf", 2
+    while os.path.exists(out):
+        out, n = f"{base}{n}.pdf", n + 1
+    return out
+
+
+def page_box(reader, index):
+    """CropBox i obrót strony (z uwzględnieniem dziedziczenia)."""
+    ref, _ = reader.find_page_for_modification(index)
+    node, found = ref.get_object(), {}
+    while node is not None:
+        for key in ("/CropBox", "/MediaBox", "/Rotate"):
+            if key not in found and key in node:
+                found[key] = node[key]
+        node = node["/Parent"] if "/Parent" in node else None
+    box = [float(x) for x in found.get("/CropBox", found.get("/MediaBox"))]
+    x0, x1 = sorted(box[0::2])
+    y0, y1 = sorted(box[1::2])
+    return x0, y0, x1, y1, int(found.get("/Rotate", 0)) % 360
+
+
+def stamp_rect(reader, place):
+    """Prostokąt pola podpisu. Z flagą NoRotate pieczątka wisi na swoim
+    lewym górnym rogu, więc przeliczamy tylko ten punkt."""
+    x0, y0, x1, y1, rot = page_box(reader, place["page"])
+    w, h, u, v = x1 - x0, y1 - y0, place["u"], place["v"]
+    x, y = {0: (x0 + u * w, y1 - v * h),
+            90: (x0 + v * w, y0 + u * h),
+            180: (x1 - u * w, y0 + v * h),
+            270: (x1 - v * w, y1 - u * h)}[rot]
+    return tuple(round(n) for n in (x, y - place["height"], x + place["width"], y))
+
+
+def make_signature(writer, meta, signer, place, when=None, clean=False):
+    if when or clean:
+        # bez tego pyHanko dopisałby właściwości z bieżącą datą
+        writer._update_meta = lambda: None
+    if not place:
+        return signers.sign_pdf(writer, meta, signer)
+    spec = SigFieldSpec(
+        meta.field_name, on_page=place["page"],
+        box=stamp_rect(writer.prev, place),
+        visible_sig_settings=VisibleSigSettings(rotate_with_page=False))
+    style = TextStampStyle(
+        stamp_text="Podpisano kwalifikowanym\npodpisem elektronicznym\n"
+                   "%(name)s\nData: %(ts)s",
+        timestamp_format="%d.%m.%Y %H:%M:%S",
+        text_box_style=TextBoxStyle(font=GlyphAccumulatorFactory(FONT)),
+        border_width=1, background=None)
+    params = {"name": signer.signing_cert.subject.native["common_name"]}
+    if when:
+        params["ts"] = when.strftime(style.timestamp_format)
+    return signers.PdfSigner(meta, signer, stamp_style=style, new_field_spec=spec
+                             ).sign_pdf(writer, appearance_text_params=params)
+
+
+def sign_file(signer, path, out=None, options=None):
+    options = options or {}
+    place = options if "page" in options else None
+    clean, when = options.get("clean", False), None
+    if options.get("date"):
+        when = datetime.fromisoformat(options["date"]).replace(
+            tzinfo=tzlocal.get_localzone())
+        check_validity(signer, when, "Własna data")
+    else:
+        server = options["ntp"] if "ntp" in options else saved_server()
+        if server:
+            when = server_time(server)
+            check_validity(signer, when, "Czas z serwera")
+        else:
+            check_validity(signer, datetime.now(tzlocal.get_localzone()),
+                           "Zegar komputera (włącz czas z serwera)")
+    out = out or output_path(path, options.get("suffix", "_podpisany"))
+    with open(path, "rb") as src:
+        original = src.read()
+    if clean:
+        if PdfFileReader(io.BytesIO(original), strict=False).embedded_signatures:
+            raise ValueError("Plik ma już podpisy. Czyszczenie właściwości "
+                             "by je unieważniło.")
+        original = clean_properties(original)
+    meta = signers.PdfSignatureMetadata(
+        field_name=next_field_name(original),
+        subfilter=SigSeedSubFilter.PADES,
+    )
+    restore = set_signing_time(when) if when else None
+    try:
+        data = make_signature(
+            IncrementalPdfFileWriter(io.BytesIO(original)), meta, signer, place,
+            when, clean)
+    except PdfError:
+        # Uszkodzona struktura PDF. Plik z podpisami wolno tylko dopisywać,
+        # plik bez podpisów można bezpiecznie przepisać na czysto.
+        reader = PdfFileReader(io.BytesIO(original), strict=False)
+        if reader.embedded_signatures:
+            writer = IncrementalPdfFileWriter(io.BytesIO(original), strict=False)
+        else:
+            clean = io.BytesIO()
+            copy_into_new_writer(reader).write(clean)
+            writer = IncrementalPdfFileWriter(clean)
+        data = make_signature(writer, meta, signer, place, when, clean)
+    finally:
+        if restore:
+            pdf_signer.PdfSigningSession.__init__ = restore
+    with open(out, "xb") as dst:
+        dst.write(data.getbuffer())
+    return out
+
+
+def open_card(pin):
+    return open_pkcs11_session(
+        LIB, token_criteria=TokenCriteria(label=TOKEN), user_pin=pin)
+
+
+def terminal(args):
+    if not 1 <= len(args) <= 2 or not os.path.isfile(args[0]):
+        sys.exit("Użycie: podpisz-pades plik.pdf [wynik.pdf]")
+    out = args[1] if len(args) == 2 else None
+    if out and os.path.exists(out):
+        sys.exit(f"Plik już istnieje: {out}")
+    pin = getpass.getpass("PIN do karty: ")
+    if not pin:
+        return
+    try:
+        with open_card(pin) as session:
+            signer = PKCS11Signer(session, cert_id=KEY_ID, key_id=KEY_ID,
+                                  use_raw_mechanism=True)
+            print("Zapisano:", sign_file(signer, args[0], out))
+    except pkcs11.exceptions.PinIncorrect:
+        sys.exit("Błędny PIN. Po kilku błędnych próbach karta się zablokuje.")
+    except pkcs11.exceptions.PinLocked:
+        sys.exit("PIN jest zablokowany. Skontaktuj się z EuroCert.")
+    except Exception as e:
+        sys.exit(f"Błąd: {type(e).__name__}: {e}")
+
+
+def backend(path):
+    """Podpis dla okna podglądu: żądanie JSON na stdin (PIN nie trafia do
+    argumentów procesu ani na dysk), odpowiedź JSON w ostatniej linii stdout."""
+    request = json.load(sys.stdin)
+    logged_in = False
+    try:
+        with open_card(request["pin"]) as session:
+            logged_in = True
+            signer = PKCS11Signer(session, cert_id=KEY_ID, key_id=KEY_ID,
+                                  use_raw_mechanism=True)
+            result = {"out": sign_file(signer, path, options=request["options"])}
+    except pkcs11.exceptions.PinIncorrect:
+        result = {"error": "pin"}
+    except pkcs11.exceptions.PinLocked:
+        result = {"error": "locked"}
+    except ValueError as e:
+        result = {"error": "other", "text": str(e)}
+    except pkcs11.exceptions.GeneralError as e:
+        if not logged_in:  # karta odrzuciła logowanie bez podania powodu
+            result = {"error": "other", "text":
+                      "Karta odrzuciła logowanie, najpewniej błędny PIN.\n\n"
+                      "Nie próbuj wielokrotnie, bo karta się zablokuje."}
+        else:
+            result = {"error": "other", "text": f"Błąd karty: {type(e).__name__}"}
+    except Exception as e:
+        result = {"error": "other", "text":
+                  f"Czy czytnik z kartą jest włożony?\n\n{type(e).__name__}: {e}"}
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--terminal"]:
+        terminal(sys.argv[2:])
+    else:
+        backend(sys.argv[2])

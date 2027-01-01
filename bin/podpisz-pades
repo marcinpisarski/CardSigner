@@ -1,0 +1,3 @@
+#!/bin/bash
+# Podpis PAdES kartą EuroCert. Użycie: podpisz-pades plik.pdf [wynik.pdf]
+exec "$HOME/.local/bin/podpisz-pades-gui" --terminal "$@"

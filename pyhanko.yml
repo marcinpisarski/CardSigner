@@ -1,0 +1,8 @@
+pkcs11-setups:
+  eurocert:
+    module-path: /home/marcin/.local/opensc-eurocert/lib/opensc-pkcs11.so
+    token-criteria:
+      label: "ETYKIETA_KARTY"
+    cert-id: "ID_CERTYFIKATU"
+    key-id: "ID_CERTYFIKATU"
+    raw-mechanism: true
