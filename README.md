@@ -1,5 +1,7 @@
 # CardSigner
 
+[English](README.en.md) · **Polski**
+
 **CardSigner – Simple PDF Signing.** Polecenie w terminalu to `cardsigner`
 (dawne `podpisz-pades` nadal działa).
 
@@ -208,10 +210,6 @@ inaczej angielski); można go wymusić w Ustawienia → Podpis → „Język /
 Language” (działa po ponownym uruchomieniu). Język obejmuje też domyślny
 dopisek do nazwy (`_podpisany` / `_signed`) i teksty pieczątki.
 
-The program is available in Polish and English. It follows the system language;
-you can override it in Settings → Signature → “Język / Language” (restart
-required). Installation steps below are in Polish; the commands are the same.
-
 Tłumaczenie jest w `lang/en.json` (klucz to tekst polski).
 
 ## Poziom podpisu i znacznik czasu
@@ -241,7 +239,7 @@ czytnikach), w panelu bocznym pojawia się lista wyboru. Okno PIN-u pokazuje
 nazwę, wystawcę i kartę, której PIN trzeba wpisać. Wybór zapamiętuje się w
 `~/.config/podpisz-pades.json`:
 
-    "card": {"token": "etykieta karty", "key_id": "identyfikator w hex"}
+    "card": {"token": "etykieta karty", "key_id": "identyfikator w hex", "serial": "numer seryjny karty w hex"}
 
 Numer karty zostaje w tym pliku i nie trafia do repozytorium. W terminalu
 program pyta o numer certyfikatu z listy. Obsługi kilku certyfikatów nie
