@@ -1,5 +1,5 @@
 #!/home/marcin/.local/pyhanko-eurocert/bin/python
-"""Okienkowy podpis PAdES kartą EuroCert. Użycie: podpisz-pades-gui plik.pdf [...]"""
+"""Okienkowy podpis PAdES kartą kryptograficzną. Użycie: podpisz-pades-gui plik.pdf [...]"""
 import os
 import sys
 
@@ -11,7 +11,23 @@ if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
 
 import json
 
-LIB = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
+
+
+def pkcs11_module():
+    """Moduł karty: wskazany w ustawieniach, OpenSC z poprawką dla kart
+    EuroCert, a gdy jej nie zainstalowano, systemowy OpenSC."""
+    try:
+        with open(os.path.expanduser("~/.config/podpisz-pades.json")) as f:
+            chosen = json.load(f).get("pkcs11_module")
+    except (OSError, ValueError):
+        chosen = None
+    if chosen:
+        return os.path.expanduser(chosen)
+    patched = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
+    return patched if os.path.exists(patched) else "/usr/lib/opensc-pkcs11.so"
+
+
+LIB = pkcs11_module()
 def ui_language():
     """"pl" lub "en": z ustawień, a bez wyboru według języka systemu."""
     chosen = os.environ.get("PODPISZ_PADES_LANG")
@@ -690,7 +706,7 @@ def terminal(args):
     except pkcs11.exceptions.PinIncorrect:
         sys.exit(tr("Błędny PIN. Po kilku błędnych próbach karta się zablokuje."))
     except pkcs11.exceptions.PinLocked:
-        sys.exit(tr("PIN jest zablokowany. Skontaktuj się z EuroCert."))
+        sys.exit(tr("PIN jest zablokowany. Skontaktuj się z wystawcą karty."))
     except Exception as e:
         sys.exit(tr("Błąd: {0}: {1}").format(type(e).__name__, e))
 

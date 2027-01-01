@@ -1,17 +1,21 @@
 # Podpisz kwalifikowanie (PAdES)
 
-Program powstał, aby umożliwić **podpisywanie plików PDF kwalifikowanym
-certyfikatem EuroCert na Linuksie**. Daje okno z podglądem dokumentu, wyborem
-miejsca i treści pieczątki oraz pozycję w menu KDE. Podpis ma format
-PAdES: B-B, B-T lub B-LT.
+Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
+(PAdES: B-B, B-T lub B-LT). Daje okno z podglądem dokumentu, wyborem miejsca
+i treści pieczątki oraz pozycję w menu KDE. Powstał, aby umożliwić
+podpisywanie kwalifikowanym certyfikatem EuroCert.
 
-Wersja 1.5.0, autor: marcinpisarski.
+Wersja 1.5.1, autor: marcinpisarski.
 
-> **Ważne:** do obsługi karty EuroCert potrzebna jest **poprawka (patch)
-> biblioteki OpenSC**. Bez niej karta pokazuje certyfikaty i klucze, ale nie
-> widzi PIN-u, więc podpisać się nie da. Instalacja poprawki jest opisana
-> niżej. Poprawka została zgłoszona do projektu OpenSC jako
+> **Poprawka (patch) OpenSC jest potrzebna tylko dla kart EuroCert** (Atos
+> CardOS V5.3). Bez niej taka karta pokazuje certyfikaty i klucze, ale nie
+> widzi PIN-u. Poprawka została zgłoszona do projektu OpenSC jako
 > [pull request #4087](https://github.com/OpenSC/OpenSC/pull/4087).
+>
+> **Dla innych kart** poprawka raczej nie jest potrzebna: wystarczy systemowy
+> OpenSC albo moduł PKCS#11 od producenta karty, a program służy wtedy jako
+> zwykłe narzędzie do podpisywania. Nie sprawdzono tego z innymi kartami.
+> Podpisywanie plikiem `.p12`/`.pfx`, bez karty, nie jest obsługiwane.
 
 ## Zrzuty ekranu
 
@@ -47,7 +51,7 @@ Okno PIN pokazuje, którego certyfikatu i karty dotyczy:
 Inne karty, czytniki i dystrybucje nie były sprawdzane. Sterowniki SafeNet
 (`libeToken`) tej karty nie widzą, dlatego program korzysta z OpenSC.
 
-## Poprawka OpenSC
+## Poprawka OpenSC (tylko karty EuroCert)
 
 ### Co jest nie tak w OpenSC 0.27.1
 
@@ -78,14 +82,20 @@ przestanie być potrzebne (po sprawdzeniu z kartą).
 ### 1. Pakiety i usługa kart
 
     sudo pacman -S --needed base-devel git pcsclite ccid openssl-3 zlib readline \
-        poppler python python-pyqt6 qt6-svg noto-fonts
+        poppler python python-pyqt6 qt6-svg opensc noto-fonts
     sudo systemctl enable --now pcscd.socket
 
 ### 2. Repozytorium programu
 
     git clone https://github.com/marcinpisarski/podpisz-pades.git ~/Projekty/podpisz-pades
 
-### 3. OpenSC z poprawką
+### 3. OpenSC z poprawką (tylko karty EuroCert)
+
+**Inne karty: pomiń ten krok.** Program użyje wtedy systemowego OpenSC
+(`/usr/lib/opensc-pkcs11.so`). Inny moduł PKCS#11 wskażesz w
+`~/.config/podpisz-pades.json`:
+
+    "pkcs11_module": "/ścieżka/do/modułu.so"
 
 Instaluje się w `~/.local/opensc-eurocert`. **Systemowy OpenSC zostaje bez
 zmian.** OpenSC budujemy z OpenSSL 3 (z OpenSSL 4 kompilacja się nie udaje).
