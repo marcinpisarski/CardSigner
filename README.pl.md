@@ -136,7 +136,7 @@ openSUSE:
 
 ### 2. Repozytorium programu
 
-    git clone https://github.com/marcinpisarski/CardSigner.git ~/Projekty/CardSigner
+    git clone https://github.com/marcinpisarski/CardSigner.git ~/CardSigner
 
 ### 3. OpenSC z poprawką (tylko karty EuroCert)
 
@@ -152,7 +152,7 @@ OpenSSL to wersja 3, pomiń linię `export PKG_CONFIG_PATH=...` oraz
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
     cd OpenSC
-    git apply ~/Projekty/CardSigner/opensc/cardos-6282.patch
+    git apply ~/CardSigner/opensc/cardos-6282.patch
 
     p="$HOME/.local/opensc-eurocert"
     export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig
@@ -183,7 +183,7 @@ Na liście powinien być PIN. Pusta lista oznacza, że poprawka nie działa.
 
 ### 5. Program
 
-    cd ~/Projekty/CardSigner
+    cd ~/CardSigner
     ./install.sh
 
 Skrypt kopiuje program do `~/.local/bin`, grafiki do

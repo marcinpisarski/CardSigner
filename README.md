@@ -130,7 +130,7 @@ openSUSE:
 
 ### 2. Program repository
 
-    git clone https://github.com/marcinpisarski/CardSigner.git ~/Projekty/CardSigner
+    git clone https://github.com/marcinpisarski/CardSigner.git ~/CardSigner
 
 ### 3. Patched OpenSC (EuroCert cards only)
 
@@ -146,7 +146,7 @@ OpenSSL is version 3, leave out the `export PKG_CONFIG_PATH=...` line and
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
     cd OpenSC
-    git apply ~/Projekty/CardSigner/opensc/cardos-6282.patch
+    git apply ~/CardSigner/opensc/cardos-6282.patch
 
     p="$HOME/.local/opensc-eurocert"
     export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig
@@ -177,7 +177,7 @@ A PIN should be listed. An empty list means the patch is not working.
 
 ### 5. The program
 
-    cd ~/Projekty/CardSigner
+    cd ~/CardSigner
     ./install.sh
 
 The script copies the program to `~/.local/bin` and the stamp images to
