@@ -1,4 +1,7 @@
-# Podpisz kwalifikowanie (PAdES)
+# CardSigner
+
+W systemie (menu, tytuł okna) program nazywa się **Podpisz kwalifikowanie
+(PAdES)**, a polecenie w terminalu to `podpisz-pades`.
 
 Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
 (PAdES: B-B, B-T lub B-LT). Daje okno z podglądem dokumentu, wyborem miejsca
@@ -87,7 +90,7 @@ przestanie być potrzebne (po sprawdzeniu z kartą).
 
 ### 2. Repozytorium programu
 
-    git clone https://github.com/marcinpisarski/podpisz-pades.git ~/Projekty/podpisz-pades
+    git clone https://github.com/marcinpisarski/CardSigner.git ~/Projekty/CardSigner
 
 ### 3. OpenSC z poprawką (tylko karty EuroCert)
 
@@ -103,7 +106,7 @@ zmian.** OpenSC budujemy z OpenSSL 3 (z OpenSSL 4 kompilacja się nie udaje).
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
     cd OpenSC
-    git apply ~/Projekty/podpisz-pades/opensc/cardos-6282.patch
+    git apply ~/Projekty/CardSigner/opensc/cardos-6282.patch
 
     p="$HOME/.local/opensc-eurocert"
     export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig
@@ -134,7 +137,7 @@ Na liście powinien być PIN. Pusta lista oznacza, że poprawka nie działa.
 
 ### 5. Program
 
-    cd ~/Projekty/podpisz-pades
+    cd ~/Projekty/CardSigner
     ./install.sh
 
 Skrypt kopiuje program do `~/.local/bin`, grafiki do
