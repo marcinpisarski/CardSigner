@@ -6,5 +6,6 @@ X-KDE-Priority=TopLevel
 
 [Desktop Action podpiszPades]
 Name=CardSigner – Simple PDF Signing
+Name[pl]=CardSigner – proste podpisywanie PDF
 Icon=document-sign
 Exec=/home/marcin/.local/bin/podpisz-pades-gui %F
