@@ -83,13 +83,20 @@ CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
 
 
 def configured_card():
-    """(etykieta karty, identyfikator klucza) z konfiguracji albo None."""
+    """(etykieta karty, identyfikator klucza, numer seryjny karty) z
+    konfiguracji albo None. Starsze ustawienia nie mają numeru karty."""
     try:
         with open(CONFIG) as f:
             card = json.load(f)["card"]
-        return card["token"], card["key_id"].lower()
+        return card["token"], card["key_id"].lower(), card.get("serial")
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def is_wanted(token, cert, wanted):
+    """Etykiety kart mogą się powtarzać, dlatego liczy się też numer karty."""
+    return bool(wanted) and ((token, cert["id"]) == tuple(wanted[:2])
+                             and wanted[2] in (None, cert["card"]))
 
 
 def mark_active(readers):
@@ -99,7 +106,7 @@ def mark_active(readers):
     certs = [(r, c) for r in readers for c in r["certs"]]
     qualified = [c for _, c in certs if c["qualified"]]
     valid = [c for c in qualified if not c.get("expired")]
-    chosen = [c for r, c in certs if (r["token"], c["id"]) == wanted]
+    chosen = [c for r, c in certs if is_wanted(r["token"], c, wanted)]
     if chosen and (not chosen[0].get("expired") or not valid):
         found = chosen
     else:  # stare certyfikaty zostają na karcie: liczą się tylko ważne
@@ -115,12 +122,17 @@ def usable_certificates():
 
 
 def chosen_card(wanted=None):
-    """(token, id klucza). wanted to certyfikat wybrany przez użytkownika:
+    """(token, numer karty, id klucza). wanted to certyfikat wybrany przez użytkownika:
     nigdy nie podmieniamy go na inny, bo PIN należy do konkretnej karty."""
-    for token, cert in usable_certificates():
-        if (wanted and (token, cert["id"]) == (wanted["token"], wanted["key_id"])
-                or not wanted and cert["active"]):
-            return token, bytes.fromhex(cert["id"])
+    key = wanted and (wanted["token"], wanted["key_id"], wanted.get("card"))
+    found = [(t, c) for t, c in usable_certificates()
+             if (is_wanted(t, c, key) if wanted else c["active"])]
+    if len(found) > 1:
+        raise ValueError(tr("Nie można odróżnić włożonych kart. Zostaw tylko "
+                         "tę, którą chcesz podpisać."))
+    if found:
+        token, cert = found[0]
+        return token, cert["card"], bytes.fromhex(cert["id"])
     if wanted:
         raise ValueError(tr("Wybrany certyfikat nie jest już dostępny. "
                          "Włóż właściwą kartę."))
@@ -140,6 +152,7 @@ def list_certificates():
         try:
             token = slot.get_token()
             reader["token"] = token.label.strip()
+            card = token.serial.hex()
             with token.open() as session:
                 for obj in session.get_objects(
                         {pkcs11.Attribute.CLASS: pkcs11.ObjectClass.CERTIFICATE}):
@@ -148,6 +161,7 @@ def list_certificates():
                     usage = set(cert.key_usage_value.native
                                 if cert.key_usage_value else ())
                     reader["certs"].append({
+                        "card": card,
                         "name": cert.subject.native.get("common_name", "?"),
                         "serial": format(cert.serial_number, "X"),
                         "issuer": cert.issuer.native.get("common_name", "?"),
@@ -656,9 +670,10 @@ def sign_file(signer, path, out=None, options=None, password=None):
     return out
 
 
-def open_card(pin, token):
+def open_card(pin, token, card):
     return open_pkcs11_session(
-        LIB, token_criteria=TokenCriteria(label=token), user_pin=pin)
+        LIB, token_criteria=TokenCriteria(
+            label=token, serial=bytes.fromhex(card) or None), user_pin=pin)
 
 
 def terminal(args):
@@ -699,7 +714,7 @@ def terminal(args):
     if not pin:
         return
     try:
-        with open_card(pin, token) as session:
+        with open_card(pin, token, cert["card"]) as session:
             signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
             print(tr("Zapisano:"), sign_file(signer, args[0], out, password=password))
@@ -717,8 +732,8 @@ def backend(path):
     request = json.load(sys.stdin)
     logged_in = False
     try:
-        token, key_id = chosen_card(request.get("cert"))
-        with open_card(request["pin"], token) as session:
+        token, card, key_id = chosen_card(request.get("cert"))
+        with open_card(request["pin"], token, card) as session:
             logged_in = True
             signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)

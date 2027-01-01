@@ -203,5 +203,6 @@
  "Podpisano. Podgląd wyniku niedostępny.": "Signed. The result preview is unavailable.",
  "Język zmieni się po ponownym uruchomieniu programu.": "The language changes after you restart the program.",
  "Automatycznie (jak system)": "Automatic (system language)",
- "z {0}": "of {0}"
+ "z {0}": "of {0}",
+ "Nie można odróżnić włożonych kart. Zostaw tylko tę, którą chcesz podpisać.": "The inserted cards cannot be told apart. Leave only the one you want to sign with."
 }
