@@ -1,97 +1,91 @@
 # CardSigner
 
-[English](README.en.md) · **Polski**
+**English** · [Polski](README.pl.md)
 
-**CardSigner – Simple PDF Signing.** Polecenie w terminalu to `cardsigner`
-(dawne `podpisz-pades` nadal działa).
+**CardSigner – Simple PDF Signing.** The terminal command is `cardsigner`
+(the old name `podpisz-pades` still works).
 
-Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
-(PAdES: B-B, B-T lub B-LT). Daje okno z podglądem dokumentu, wyborem miejsca
-i treści pieczątki oraz pozycję w menu KDE. Powstał, aby umożliwić
-podpisywanie kwalifikowanym certyfikatem EuroCert.
+A program for **signing PDF files with a smart card on Linux** (PAdES: B-B,
+B-T or B-LT). It offers a window with a document preview, a choice of stamp
+position and content, and a KDE menu entry. It was written to make signing with
+a EuroCert qualified certificate possible.
 
-Wersja 1.7.0, autor: marcinpisarski.
+Version 1.7.0, author: marcinpisarski.
 
-> **Poprawka (patch) OpenSC jest potrzebna tylko dla kart EuroCert** (Atos
-> CardOS V5.3). Bez niej taka karta pokazuje certyfikaty i klucze, ale nie
-> widzi PIN-u. Poprawka została zgłoszona do projektu OpenSC jako
+> **The OpenSC patch is needed only for EuroCert cards** (Atos CardOS V5.3).
+> Without it such a card shows its certificates and keys but not the PIN. The
+> patch has been submitted to OpenSC as
 > [pull request #4087](https://github.com/OpenSC/OpenSC/pull/4087).
 >
-> **Dla innych kart** poprawka raczej nie jest potrzebna: wystarczy systemowy
-> OpenSC albo moduł PKCS#11 od producenta karty, a program służy wtedy jako
-> zwykłe narzędzie do podpisywania. Nie sprawdzono tego z innymi kartami.
-> Podpisywanie plikiem `.p12`/`.pfx`, bez karty, nie jest obsługiwane.
+> **Other cards** most likely do not need the patch: the system OpenSC or the
+> card vendor's PKCS#11 module is enough, and the program then works as an
+> ordinary signing tool. This has not been tested with other cards.
+> Signing with a `.p12`/`.pfx` file, without a card, is not supported.
 
-## Zrzuty ekranu
+## Screenshots
 
-Dane na zrzutach (osoba, karta, urząd certyfikacji) są przykładowe.
+The data in the screenshots (person, card, certification authority) is made up.
 
-![Okno programu z podglądem dokumentu i pieczątką](docs/okno-pl.png)
+![Main window with the document preview and stamp](docs/okno-en.png)
 
-| Ustawienia: podpis | Ustawienia: pieczątka |
+| Settings: signature | Settings: stamp |
 |---|---|
-| ![Ustawienia podpisu](docs/ustawienia-podpis.png) | ![Edytor pieczątki](docs/ustawienia-pieczatka.png) |
+| ![Signature settings](docs/ustawienia-podpis-en.png) | ![Stamp editor](docs/ustawienia-pieczatka-en.png) |
 
-Okno PIN pokazuje, którego certyfikatu i karty dotyczy:
+The PIN window shows which certificate and card it refers to:
 
-<img src="docs/pin.png" alt="Okno PIN" width="360">
+<img src="docs/pin-en.png" alt="PIN window" width="360">
 
-<details>
-<summary>English version</summary>
+## Tested hardware
 
-![Main window in English](docs/okno-en.png)
-
-</details>
-
-## Sprzęt, na którym działa
-
-| Element | Dane |
+| Item | Details |
 |---|---|
-| Karta | Atos CardOS V5.3, certyfikat kwalifikowany EuroCert, klucz RSA 3072 |
-| ATR karty | `3b:d2:18:00:81:31:fe:58:c9:03:16` |
-| Czytnik | Gemalto GemPC Key (USB `08e6:3438`) |
-| System | CachyOS (Arch Linux), KDE Plasma na Waylandzie |
-| Biblioteki | OpenSC 0.27.1, OpenSSL 3.5, pyHanko 0.38.2 |
+| Card | Atos CardOS V5.3, EuroCert qualified certificate, RSA 3072 key |
+| Card ATR | `3b:d2:18:00:81:31:fe:58:c9:03:16` |
+| Reader | Gemalto GemPC Key (USB `08e6:3438`) |
+| System | CachyOS (Arch Linux), KDE Plasma on Wayland |
+| Libraries | OpenSC 0.27.1, OpenSSL 3.5, pyHanko 0.38.2 |
 
-Inne karty, czytniki i dystrybucje nie były sprawdzane. Sterowniki SafeNet
-(`libeToken`) tej karty nie widzą, dlatego program korzysta z OpenSC.
+Other cards, readers and distributions have not been tested. The SafeNet
+drivers (`libeToken`) do not see this card, so the program uses OpenSC.
 
-## Poprawka OpenSC (tylko karty EuroCert)
+## OpenSC patch (EuroCert cards only)
 
-### Co jest nie tak w OpenSC 0.27.1
+### What is wrong in OpenSC 0.27.1
 
-- Karta na odczyt listy PIN-ów (`READ RECORD`) odpowiada danymi i kodem
-  `62 82` („koniec rekordu przed przeczytaniem Le bajtów”). OpenSC uznaje to
-  za błąd i gubi PIN.
-- Sterownik CardOS nie rozpoznaje kodu błędnego PIN-u (`63 Cx`), więc zamiast
-  „błędny PIN” pojawia się ogólny błąd.
+- When the PIN list is read (`READ RECORD`), the card returns data with status
+  `62 82` ("end of record reached before reading Le bytes"). OpenSC treats it as
+  an error and loses the PIN.
+- The CardOS driver does not recognise the wrong-PIN status (`63 Cx`), so a
+  generic error appears instead of "wrong PIN".
 
-### Co zmienia poprawka
+### What the patch changes
 
-`opensc/cardos-6282.patch` to kod biblioteki z
-[PR #4087](https://github.com/OpenSC/OpenSC/pull/4087), „cardos: use ISO 7816
-status words as fallback; accept 6282 in READ RECORD”, nałożony na wydanie
+`opensc/cardos-6282.patch` is the library code from
+[PR #4087](https://github.com/OpenSC/OpenSC/pull/4087), "cardos: use ISO 7816
+status words as fallback; accept 6282 in READ RECORD", applied on top of release
 **0.27.1**:
 
-- `card-cardos.c`: kody nieznane sterownikowi CardOS są tłumaczone według
-  ISO 7816,
-- `iso7816.c`: odczyt rekordu z kodem `62 82` i danymi jest udany.
+- `card-cardos.c`: status words unknown to the CardOS driver are interpreted
+  according to ISO 7816,
+- `iso7816.c`: reading a record that returns `62 82` with data succeeds.
 
-W PR jest też test jednostkowy. Stan na 01.01.2027: otwarty, czeka na przegląd.
+The PR also contains a unit test. As of 2027-01-01 it is open, awaiting review.
 
-Gdy poprawka trafi do wydania OpenSC dostępnego w dystrybucji, ręczne budowanie
-przestanie być potrzebne (po sprawdzeniu z kartą).
+Once the patch reaches an OpenSC release packaged by your distribution, building
+by hand will no longer be needed (after checking with the card).
 
-## Instalacja z paczek (Arch, CachyOS, Manjaro)
+## Installing from packages (Arch, CachyOS, Manjaro)
 
-W `packaging/arch/` są dwa przepisy `PKGBUILD`. Nie ma ich (jeszcze) w AUR.
+`packaging/arch/` holds two `PKGBUILD` recipes. They are not in the AUR (yet).
 
-- `cardsigner`: program w `/usr/bin`, z systemowym Pythonem i menu KDE,
-- `opensc-cardos-6282`: **tylko dla kart EuroCert**, OpenSC z poprawką w
-  `/opt/opensc-cardos-6282`, obok systemowego.
+- `cardsigner`: the program in `/usr/bin`, using the system Python, plus the
+  KDE menu entry,
+- `opensc-cardos-6282`: **EuroCert cards only**, patched OpenSC in
+  `/opt/opensc-cardos-6282`, next to the system one.
 
-Program korzysta z `python-pyhanko`, które jest w AUR, więc najpierw zainstaluj
-je pomocnikiem AUR:
+The program needs `python-pyhanko`, which lives in the AUR, so install it first
+with an AUR helper:
 
     yay -S --needed python-pyhanko
     git clone https://github.com/marcinpisarski/CardSigner.git
@@ -99,15 +93,15 @@ je pomocnikiem AUR:
     (cd CardSigner/packaging/arch/opensc-cardos-6282 && makepkg -si)   # EuroCert
     sudo systemctl enable --now pcscd.socket
 
-Jeśli wcześniej instalowałeś program przez `install.sh`, kopie w `~/.local/bin`
-mają pierwszeństwo przed paczką; usuń je, gdy chcesz używać paczki.
+If you installed with `install.sh` before, the copies in `~/.local/bin` take
+precedence over the package; remove them to use the package.
 
-## Instalacja ręczna
+## Manual installation
 
-Sprawdzone tylko na CachyOS (Arch). Polecenia dla pozostałych dystrybucji
-nie były uruchamiane; daj znać, jeśli coś nie działa.
+Only CachyOS (Arch) has been tested. The commands for other distributions have
+not been run; please report if something fails.
 
-### 1. Pakiety i usługa kart
+### 1. Packages and the smart card service
 
 Arch, CachyOS, Manjaro:
 
@@ -115,7 +109,7 @@ Arch, CachyOS, Manjaro:
         poppler python python-pyqt6 qt6-svg opensc noto-fonts
     sudo systemctl enable --now pcscd.socket
 
-Debian, Ubuntu, Mint (potem to samo polecenie `systemctl`):
+Debian, Ubuntu, Mint (then the same `systemctl` command):
 
     sudo apt install build-essential git autoconf automake libtool pkg-config \
         libssl-dev libpcsclite-dev zlib1g-dev libreadline-dev pcscd libccid opensc \
@@ -134,20 +128,20 @@ openSUSE:
         libopenssl-devel pcsc-lite pcsc-lite-devel pcsc-ccid zlib-devel \
         readline-devel opensc poppler-tools python3-PyQt6 noto-sans-fonts
 
-### 2. Repozytorium programu
+### 2. Program repository
 
     git clone https://github.com/marcinpisarski/CardSigner.git ~/Projekty/CardSigner
 
-### 3. OpenSC z poprawką (tylko karty EuroCert)
+### 3. Patched OpenSC (EuroCert cards only)
 
-**Inne karty: pomiń ten krok.** Program znajdzie systemowy OpenSC.
+**Other cards: skip this step.** The program finds the system OpenSC.
 
-Instaluje się w `~/.local/opensc-eurocert`. **Systemowy OpenSC zostaje bez
-zmian.** OpenSC budujemy z OpenSSL 3 (z OpenSSL 4 kompilacja się nie udaje).
+It is installed into `~/.local/opensc-eurocert`. **The system OpenSC stays
+untouched.** Build it with OpenSSL 3 (compilation fails with OpenSSL 4).
 
-Poniższe polecenia są dla Archa. **W innych dystrybucjach**, gdzie systemowy
-OpenSSL to wersja 3, pomiń linię `export PKG_CONFIG_PATH=...` oraz
-`OPENSSL_CFLAGS` i `OPENSSL_LIBS`.
+The commands below are for Arch. **On other distributions** whose system
+OpenSSL is version 3, leave out the `export PKG_CONFIG_PATH=...` line and
+`OPENSSL_CFLAGS` and `OPENSSL_LIBS`.
 
     mkdir -p ~/build && cd ~/build
     git clone --depth 1 --branch 0.27.1 https://github.com/OpenSC/OpenSC.git
@@ -166,161 +160,160 @@ OpenSSL to wersja 3, pomiń linię `export PKG_CONFIG_PATH=...` oraz
     make install p11kitdir="$p/share/p11-kit" \
         CVCDIR="$p/etc/eac/cvc" X509DIR="$p/etc/eac/x509"
 
-Bez zmiennych przy `make install` instalacja próbuje pisać do katalogów
-systemowych i kończy się błędem braku dostępu.
+Without these variables `make install` tries to write to system directories and
+fails with a permission error.
 
-Sprawdzenie (czytnik z kartą włożony, PIN nie jest potrzebny):
+Check (reader with the card plugged in, no PIN needed):
 
     ~/.local/opensc-eurocert/bin/pkcs15-tool --list-pins
 
-Na liście powinien być PIN. Pusta lista oznacza, że poprawka nie działa.
+A PIN should be listed. An empty list means the patch is not working.
 
-### 4. Środowisko Pythona
+### 4. Python environment
 
     python -m venv ~/.local/pyhanko-eurocert
     ~/.local/pyhanko-eurocert/bin/pip install \
         "pyhanko[pkcs11,opentype]==0.38.2" pyhanko-cli pikepdf pillow aiohttp
 
-### 5. Program
+### 5. The program
 
     cd ~/Projekty/CardSigner
     ./install.sh
 
-Skrypt kopiuje program do `~/.local/bin`, grafiki do
-`~/.local/share/podpisz-pades/grafiki` i dodaje pozycję w menu KDE.
+The script copies the program to `~/.local/bin` and the stamp images to
+`~/.local/share/podpisz-pades/grafiki`, and adds the KDE menu entry.
 
-## Która biblioteka karty jest używana
+## Which smart card library is used
 
-Program szuka modułu PKCS#11 w tej kolejności:
+The program looks for a PKCS#11 module in this order:
 
-1. plik wskazany w **Ustawienia → Czytnik i certyfikaty → „Biblioteka karty”**
-   (nadpisuje wszystko; puste pole oznacza wybór automatyczny),
-2. OpenSC z poprawką w `~/.local/opensc-eurocert`,
-3. OpenSC z paczki `opensc-cardos-6282` w `/opt`,
-4. systemowy OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (także
-   ich podkatalogi `pkcs11`), `/usr/local/lib`, NixOS.
+1. the file set in **Settings → Reader and certificates → "Smart card library"**
+   (overrides everything; an empty field means automatic),
+2. the patched OpenSC in `~/.local/opensc-eurocert`,
+3. OpenSC from the `opensc-cardos-6282` package in `/opt`,
+4. the system OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (also
+   their `pkcs11` subdirectories), `/usr/local/lib`, NixOS.
 
-To samo okno pokazuje, który plik jest teraz używany. Ustawienie zapisuje się w
-`~/.config/podpisz-pades.json` jako `pkcs11_module`. Wskazuj tylko biblioteki z
-zaufanego źródła: program ją uruchamia i przekazuje jej PIN.
+The same window shows which file is currently used. The setting is stored in
+`~/.config/podpisz-pades.json` as `pkcs11_module`. Only choose libraries from a
+trusted source: the program runs it and passes your PIN to it.
 
-Inne programy (Okular, przeglądarki) mają własne ustawienia i nie korzystają z
-tego wyboru. Menu prawego przycisku działa w KDE; w innych środowiskach użyj
-terminala lub `~/.local/bin/podpisz-pades-gui plik.pdf`.
+Other programs (Okular, browsers) have their own settings and do not use this
+choice. The right-click menu works in KDE; elsewhere use the terminal or
+`~/.local/bin/podpisz-pades-gui file.pdf`.
 
-## Użycie
+## Usage
 
-- menu prawego przycisku na pliku PDF: „CardSigner – Simple PDF Signing”
-- terminal: `cardsigner plik.pdf [wynik.pdf]`
+- right-click a PDF file: "CardSigner – Simple PDF Signing"
+- terminal: `cardsigner file.pdf [output.pdf]`
 
-W oknie można:
+In the window you can:
 
-- wskazać i przeskalować pieczątkę na stronie albo ją wyłączyć,
-- powiększać i przesuwać podgląd,
-- wybrać czas podpisu: zegar komputera, serwer NTP (domyślnie
-  `tempus1.gum.gov.pl`) albo własna data,
-- zmienić dopisek do nazwy pliku (domyślnie `_podpisany`),
-- usunąć właściwości pliku (tylko dla niepodpisanych),
-- w Ustawieniach: ustawić treść i grafikę pieczątki (jest kilka gotowych),
-  poziom podpisu, domyślne usuwanie właściwości oraz zobaczyć czytnik
-  i certyfikaty.
+- place and resize the stamp on the page, or turn it off,
+- zoom and pan the preview,
+- choose the signing time: computer clock, NTP server (default
+  `tempus1.gum.gov.pl`) or a custom date,
+- change the file name suffix (default `_signed`),
+- remove file properties (unsigned files only),
+- in Settings: set the stamp text and image (several are included), the
+  signature level, property removal by default, and see the reader and
+  certificates.
 
-Przed pytaniem o PIN program sprawdza, czy czytnik z kartą jest podłączony.
-PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
-**Kilka błędnych prób blokuje kartę.**
+Before asking for the PIN the program checks that a reader with a card is
+connected. The PIN is entered only in the program window or the terminal and is
+not saved. **A few wrong attempts lock the card.**
 
-## Tryb terminalowy
+## Terminal mode
 
-    cardsigner plik.pdf                 # wynik: plik_podpisany.pdf
-    cardsigner plik.pdf wynik.pdf       # własna nazwa wyniku
+    cardsigner file.pdf                  # result: file_signed.pdf
+    cardsigner file.pdf output.pdf       # your own output name
 
-Jeśli powłoka nie znajduje polecenia, użyj `~/.local/bin/cardsigner`.
+If the shell cannot find the command, use `~/.local/bin/cardsigner`.
 
-Program pyta kolejno o:
+The program asks for, in order:
 
-1. **hasło do pliku PDF**, tylko gdy plik jest zabezpieczony (puste przerywa),
-2. **numer certyfikatu**, tylko gdy na karcie lub w czytnikach jest ich kilka,
-3. **PIN karty** (nie jest wyświetlany; pusty przerywa).
+1. the **PDF password**, only if the file is protected (empty cancels),
+2. the **certificate number**, only if there are several on the card or readers,
+3. the **card PIN** (not echoed; empty cancels).
 
-PIN i hasło można wpisać tylko interaktywnie; nie ma na nie opcji w wierszu
-poleceń.
+The PIN and password can only be typed interactively; there are no command line
+options for them.
 
-Czym różni się od okna:
+How it differs from the window:
 
-- podpis jest **niewidoczny** (bez pieczątki na stronie),
-- domyślna nazwa to `_podpisany` (`_signed` po angielsku), a gdy taki plik już
-  jest, dopisywany jest numer; dopisek z Ustawień nie jest używany,
-- istniejącego pliku wskazanego jako wynik program nie nadpisze,
-- właściwości pliku nie są usuwane,
-- czas z serwera NTP, poziom podpisu (B-B, B-T, B-LT), adres TSA i treść
-  „powód” oraz „miejsce” pochodzą z ustawień okna.
+- the signature is **invisible** (no stamp on the page),
+- the default name uses `_signed` (`_podpisany` in Polish), with a number added
+  if such a file exists; the suffix from Settings is not used,
+- an existing file given as output is never overwritten,
+- file properties are not removed,
+- NTP time, signature level (B-B, B-T, B-LT), TSA address, reason and location
+  come from the window settings.
 
-Język można wymusić dla jednego wywołania:
+The language can be forced for a single run:
 
-    PODPISZ_PADES_LANG=en cardsigner plik.pdf
+    PODPISZ_PADES_LANG=en cardsigner file.pdf
 
-Kilka plików po kolei (PIN trzeba podać przy każdym):
+Several files one after another (the PIN is needed for each):
 
     for f in *.pdf; do cardsigner "$f" || break; done
 
-Kod wyjścia różny od zera oznacza błąd, także błędny PIN. Dzięki `|| break`
-pętla wtedy się zatrzymuje, zamiast pytać o PIN dla kolejnych plików.
+A non-zero exit code means an error, including a wrong PIN. Thanks to
+`|| break` the loop then stops instead of asking for the PIN for further files.
 
-## Język / Language
+## Language
 
-Polski i angielski. Domyślnie według języka systemu (polski dla `pl_*`,
-inaczej angielski); można go wymusić w Ustawienia → Podpis → „Język /
-Language” (działa po ponownym uruchomieniu). Język obejmuje też domyślny
-dopisek do nazwy (`_podpisany` / `_signed`) i teksty pieczątki.
+Polish and English. The program follows the system language (Polish for `pl_*`,
+otherwise English); you can override it in Settings → Signature →
+"Język / Language" (restart required). The language also covers the default
+file name suffix and the stamp text. Translations are in `lang/en.json` (the key
+is the Polish text).
 
-Tłumaczenie jest w `lang/en.json` (klucz to tekst polski).
+## Signature level and timestamp
 
-## Poziom podpisu i znacznik czasu
-
-| Poziom | Co zawiera | Wymaga |
+| Level | Contains | Requires |
 |---|---|---|
-| B-B (domyślny) | sam podpis | tylko karty |
-| B-T | podpis i znacznik czasu | serwera TSA |
-| B-LT | B-T oraz certyfikaty i listy CRL potrzebne do walidacji po latach | serwera TSA i internetu |
+| B-B (default) | the signature | the card only |
+| B-T | signature and timestamp | a TSA server |
+| B-LT | B-T plus the certificates and CRLs needed to validate years later | a TSA server and internet access |
 
-Adres serwera znacznika czasu (TSA, to nie serwer NTP) podaje dostawca usługi;
-kwalifikowany znacznik czasu jest zwykle płatny. Login i hasło można podać
-w adresie (`https://login:haslo@serwer/`), ale zapisują się wtedy jawnym
-tekstem w `~/.config/podpisz-pades.json`. Znacznik czasu poświadcza faktyczną
-chwilę podpisu, także gdy w programie wpisano własną datę.
+The timestamp server (TSA, not an NTP server) address comes from your provider;
+qualified timestamps are usually paid. A login and password can be put in the
+address (`https://user:password@server/`), but they are then stored in plain
+text in `~/.config/podpisz-pades.json`. The timestamp attests the actual moment
+of signing, even if you entered a custom date.
 
-W B-LT łańcuch kończy się na urzędzie wydającym certyfikat, jeśli ten nie
-wskazuje swojego wydawcy (tak jest w EuroCert), a unieważnienie sprawdzane jest
-na listach CRL (bez OCSP). B-T i B-LT przetestowano na testowym urzędzie
-i serwerze czasu, **nie z prawdziwą usługą TSA**.
+In B-LT the chain ends at the authority that issued the certificate if it does
+not point to its own issuer (as with EuroCert), and revocation is checked
+against CRLs (no OCSP). B-T and B-LT were tested against a test authority and
+time server, **not a real TSA service**.
 
-## Karta i certyfikat
+## Card and certificate
 
-Gdy jest jeden certyfikat kwalifikowany (niezaprzeczalność), program wybiera
-go sam. Gdy certyfikatów do podpisu jest kilka (na jednej karcie lub w kilku
-czytnikach), w panelu bocznym pojawia się lista wyboru. Okno PIN-u pokazuje
-nazwę, wystawcę i kartę, której PIN trzeba wpisać. Wybór zapamiętuje się w
+If there is one qualified certificate (non-repudiation), the program picks it.
+With several signing certificates (on one card or in several readers) a list
+appears in the side panel. The PIN window shows the name, issuer, card and
+reader whose PIN you need to enter. The choice is remembered in
 `~/.config/podpisz-pades.json`:
 
-    "card": {"token": "etykieta karty", "key_id": "identyfikator w hex", "serial": "numer seryjny karty w hex"}
+    "card": {"token": "card label", "key_id": "hex identifier", "serial": "card serial in hex"}
 
-Numer karty zostaje w tym pliku i nie trafia do repozytorium. W terminalu
-program pyta o numer certyfikatu z listy. Obsługi kilku certyfikatów nie
-sprawdzono na prawdziwych kartach.
+The card details stay in that file and do not go into the repository. In the
+terminal the program asks for a certificate number from a list. Several
+certificates have not been tested with real cards.
 
-## Pliki PDF z hasłem
+## Password-protected PDFs
 
-Program prosi o hasło (to nie jest PIN karty) i pokazuje podgląd. Podpisany
-plik pozostaje zaszyfrowany tym samym hasłem. Hasło nie jest zapisywane; na
-czas pracy okna powstaje odszyfrowana kopia do podglądu w prywatnym katalogu
-tymczasowym, usuwanym po zamknięciu programu.
+The program asks for the password (this is not the card PIN) and shows the
+preview. The signed file stays encrypted with the same password. The password is
+not saved; while the window is open, a decrypted copy for the preview is kept in
+a private temporary directory and removed when the program closes.
 
-Plik `pyhanko.yml` jest potrzebny tylko, jeśli chcesz używać narzędzia
-`pyhanko` bez tego programu. Uzupełnij w nim ścieżkę modułu, etykietę karty
-i identyfikator certyfikatu. Karta nie obsługuje `SHA256-RSA-PKCS`, dlatego
-potrzebne jest `raw-mechanism: true`.
+The `pyhanko.yml` file is only needed if you want to use the `pyhanko` tool
+without this program. Fill in the module path, card label and certificate
+identifier. The card does not support `SHA256-RSA-PKCS`, hence
+`raw-mechanism: true` is required.
 
-## Licencja
+## Licence
 
-Program: [GPL-3.0](LICENSE). Łatka `opensc/cardos-6282.patch` to kod OpenSC i
-pozostaje na jego licencji, LGPL-2.1-or-later.
+The program: [GPL-3.0](LICENSE). The patch `opensc/cardos-6282.patch` is OpenSC
+code and stays under its licence, LGPL-2.1-or-later.
