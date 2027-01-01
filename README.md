@@ -31,20 +31,23 @@ Inne karty, czytniki i dystrybucje nie były sprawdzane. Sterowniki SafeNet
 ### Co jest nie tak w OpenSC 0.27.1
 
 - Karta na odczyt listy PIN-ów (`READ RECORD`) odpowiada danymi i kodem
-  `62 82` („koniec rekordu przed przeczytaniem Le bajtów”). Sterownik CardOS
-  uznaje to za błąd i gubi PIN.
-- Kody błędnego PIN-u (`63 Cx`) i zablokowanego PIN-u (`69 83`) też nie są
-  rozpoznawane, więc zamiast „błędny PIN” pojawia się ogólny błąd.
+  `62 82` („koniec rekordu przed przeczytaniem Le bajtów”). OpenSC uznaje to
+  za błąd i gubi PIN.
+- Sterownik CardOS nie rozpoznaje kodu błędnego PIN-u (`63 Cx`), więc zamiast
+  „błędny PIN” pojawia się ogólny błąd.
 
-### Dwie wersje poprawki
+### Co zmienia poprawka
 
-- `opensc/cardos-6282.patch` w tym repozytorium: dla wydania **0.27.1**,
-  zmienia tylko sterownik CardOS (`src/libopensc/card-cardos.c`). Tej wersji
-  używa program.
-- [PR #4087](https://github.com/OpenSC/OpenSC/pull/4087), „cardos: use ISO 7816
-  status words as fallback; accept 6282 in READ RECORD”: dla gałęzi rozwojowej
-  OpenSC, ogólniejsza (zmienia też `iso7816.c`) i z testem jednostkowym.
-  Stan na 01.01.2027: otwarty, czeka na przegląd.
+`opensc/cardos-6282.patch` to kod biblioteki z
+[PR #4087](https://github.com/OpenSC/OpenSC/pull/4087), „cardos: use ISO 7816
+status words as fallback; accept 6282 in READ RECORD”, nałożony na wydanie
+**0.27.1**:
+
+- `card-cardos.c`: kody nieznane sterownikowi CardOS są tłumaczone według
+  ISO 7816,
+- `iso7816.c`: odczyt rekordu z kodem `62 82` i danymi jest udany.
+
+W PR jest też test jednostkowy. Stan na 01.01.2027: otwarty, czeka na przegląd.
 
 Gdy poprawka trafi do wydania OpenSC dostępnego w dystrybucji, ręczne budowanie
 przestanie być potrzebne (po sprawdzeniu z kartą).

@@ -1,19 +1,29 @@
 diff --git a/src/libopensc/card-cardos.c b/src/libopensc/card-cardos.c
-index 2e9e59f..2e63667 100644
+index 2e9e59f..ee73620 100644
 --- a/src/libopensc/card-cardos.c
 +++ b/src/libopensc/card-cardos.c
-@@ -459,6 +459,14 @@ static int cardos_check_sw(sc_card_t *card, unsigned int sw1, unsigned int sw2)
- 	const int err_count = sizeof(cardos_errors)/sizeof(cardos_errors[0]);
- 	int i;
+@@ -468,8 +468,8 @@ static int cardos_check_sw(sc_card_t *card, unsigned int sw1, unsigned int sw2)
+ 		}
+ 	}
  
-+	/* 6282: end of file/record reached before Le bytes; returned data is valid */
-+	if (sw1 == 0x62 && sw2 == 0x82)
-+		return SC_SUCCESS;
-+
-+	/* 63Cx: wrong PIN, 6983: PIN blocked - let the ISO 7816 code map them */
-+	if ((sw1 == 0x63 && (sw2 & 0xf0) == 0xc0) || (sw1 == 0x69 && sw2 == 0x83))
-+		return sc_get_iso7816_driver()->ops->check_sw(card, sw1, sw2);
-+
- 	for (i = 0; i < err_count; i++) {
- 		if (cardos_errors[i].SWs == ((sw1 << 8) | sw2)) {
- 			if ( cardos_errors[i].errorstr )
+-        sc_log(card->ctx,  "Unknown SWs; SW1=%02X, SW2=%02X\n", sw1, sw2);
+-	return SC_ERROR_CARD_CMD_FAILED;
++	/* not CardOS specific, e.g. 63Cx (wrong PIN), 6282 or 6983 */
++	return sc_get_iso7816_driver()->ops->check_sw(card, sw1, sw2);
+ }
+ 
+ static int cardos_list_files(sc_card_t *card, u8 *buf, size_t buflen)
+diff --git a/src/libopensc/iso7816.c b/src/libopensc/iso7816.c
+index d91ab4a..0bf86ec 100644
+--- a/src/libopensc/iso7816.c
++++ b/src/libopensc/iso7816.c
+@@ -258,6 +258,9 @@ iso7816_read_record(struct sc_card *card, unsigned int rec_nr, unsigned int idx,
+ 	r = sc_transmit_apdu(card, &apdu);
+ 	LOG_TEST_GOTO_ERR(card->ctx, r, "APDU transmit failed");
+ 	r = sc_check_sw(card, apdu.sw1, apdu.sw2);
++	/* 6282 with data: record is shorter than Le, the data is valid */
++	if (r == SC_ERROR_FILE_END_REACHED && apdu.resplen > 0)
++		r = SC_SUCCESS;
+ 	LOG_TEST_GOTO_ERR(card->ctx, r, "Card returned error");
+ 
+ 	if (idx == 0) {
