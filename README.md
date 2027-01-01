@@ -3,7 +3,7 @@
 Podpis kwalifikowany plików PDF (PAdES-B-B) kartą EuroCert na Linuksie:
 okno z podglądem i wyborem miejsca pieczątki oraz pozycja w menu KDE.
 
-Wersja 1.0.0, autor: marcinpisarski.
+Wersja 1.1.0, autor: marcinpisarski.
 
 ## Wymagania
 
@@ -42,6 +42,8 @@ Listę certyfikatów pokazuje okno Ustawienia.
 
 - menu prawego przycisku na pliku PDF: „Podpisz kwalifikowanie (PAdES)”
 - terminal: `podpisz-pades plik.pdf [wynik.pdf]`
+
+Przed pytaniem o PIN program sprawdza, czy czytnik z kartą jest podłączony.
 
 PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 Kilka błędnych prób blokuje kartę.

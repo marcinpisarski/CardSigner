@@ -295,11 +295,14 @@ def open_card(pin):
 
 
 def terminal(args):
+
     if not 1 <= len(args) <= 2 or not os.path.isfile(args[0]):
         sys.exit("Użycie: podpisz-pades plik.pdf [wynik.pdf]")
     out = args[1] if len(args) == 2 else None
     if out and os.path.exists(out):
         sys.exit(f"Plik już istnieje: {out}")
+    if not any(c["active"] for r in list_certificates()["readers"] for c in r["certs"]):
+        sys.exit("Brak certyfikatu: podłącz czytnik z kartą i spróbuj ponownie.")
     pin = getpass.getpass("PIN do karty: ")
     if not pin:
         return
