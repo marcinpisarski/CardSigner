@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QMenu, QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -1257,7 +1257,7 @@ class Picker(QDialog):
         if self.paths:
             self.load_file()
         else:
-            self.setWindowTitle("CardSigner – Simple PDF Sign")
+            self.setWindowTitle("CardSigner – Simple PDF Signing")
             self.view.clear(tr("Nie wybrano pliku"))
             self.update_state()
 
@@ -1639,7 +1639,7 @@ class Picker(QDialog):
 
     def show_about(self):
         QMessageBox.about(self, tr("O programie"),
-            tr("<h3>CardSigner – Simple PDF Sign</h3><p>Wersja {0}<br>Autor: {1}</p><p>Podpis PAdES plików PDF kartą kryptograficzną.<br>Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>").format(VERSION, AUTHOR))
+            tr("<h3>CardSigner – Simple PDF Signing</h3><p>Wersja {0}<br>Autor: {1}</p><p>Podpis PAdES plików PDF kartą kryptograficzną.<br>Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>").format(VERSION, AUTHOR))
 
     # --- wczytywanie w tle ---
     def run(self, key, program, args, done, text=None):

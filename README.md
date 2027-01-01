@@ -1,6 +1,6 @@
 # CardSigner
 
-**CardSigner – Simple PDF Sign.** Polecenie w terminalu to `cardsigner`
+**CardSigner – Simple PDF Signing.** Polecenie w terminalu to `cardsigner`
 (dawne `podpisz-pades` nadal działa).
 
 Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
@@ -8,7 +8,7 @@ Program do **podpisywania plików PDF kartą kryptograficzną na Linuksie**
 i treści pieczątki oraz pozycję w menu KDE. Powstał, aby umożliwić
 podpisywanie kwalifikowanym certyfikatem EuroCert.
 
-Wersja 1.6.0, autor: marcinpisarski.
+Wersja 1.6.1, autor: marcinpisarski.
 
 > **Poprawka (patch) OpenSC jest potrzebna tylko dla kart EuroCert** (Atos
 > CardOS V5.3). Bez niej taka karta pokazuje certyfikaty i klucze, ale nie
@@ -145,7 +145,7 @@ Skrypt kopiuje program do `~/.local/bin`, grafiki do
 
 ## Użycie
 
-- menu prawego przycisku na pliku PDF: „CardSigner – Simple PDF Sign”
+- menu prawego przycisku na pliku PDF: „CardSigner – Simple PDF Signing”
 - terminal: `cardsigner plik.pdf [wynik.pdf]`
 
 W oknie można:
