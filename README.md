@@ -3,9 +3,9 @@
 Program powstał, aby umożliwić **podpisywanie plików PDF kwalifikowanym
 certyfikatem EuroCert na Linuksie**. Daje okno z podglądem dokumentu, wyborem
 miejsca i treści pieczątki oraz pozycję w menu KDE. Podpis ma format
-PAdES-B-B (bez kwalifikowanego znacznika czasu).
+PAdES: B-B, B-T lub B-LT.
 
-Wersja 1.3.1, autor: marcinpisarski.
+Wersja 1.4.0, autor: marcinpisarski.
 
 > **Ważne:** do obsługi karty EuroCert potrzebna jest **poprawka (patch)
 > biblioteki OpenSC**. Bez niej karta pokazuje certyfikaty i klucze, ale nie
@@ -62,8 +62,6 @@ przestanie być potrzebne (po sprawdzeniu z kartą).
 
 ### 2. Repozytorium programu
 
-Repozytorium jest prywatne, więc trzeba być zalogowanym do GitHuba.
-
     git clone https://github.com/marcinpisarski/podpisz-pades.git ~/Projekty/podpisz-pades
 
 ### 3. OpenSC z poprawką
@@ -101,14 +99,15 @@ Na liście powinien być PIN. Pusta lista oznacza, że poprawka nie działa.
 
     python -m venv ~/.local/pyhanko-eurocert
     ~/.local/pyhanko-eurocert/bin/pip install \
-        "pyhanko[pkcs11,opentype]==0.38.2" pyhanko-cli pikepdf pillow
+        "pyhanko[pkcs11,opentype]==0.38.2" pyhanko-cli pikepdf pillow aiohttp
 
 ### 5. Program
 
     cd ~/Projekty/podpisz-pades
     ./install.sh
 
-Skrypt kopiuje program do `~/.local/bin` i dodaje pozycję w menu KDE.
+Skrypt kopiuje program do `~/.local/bin`, grafiki do
+`~/.local/share/podpisz-pades/grafiki` i dodaje pozycję w menu KDE.
 
 ## Użycie
 
@@ -123,12 +122,32 @@ W oknie można:
   `tempus1.gum.gov.pl`) albo własna data,
 - zmienić dopisek do nazwy pliku (domyślnie `_podpisany`),
 - usunąć właściwości pliku (tylko dla niepodpisanych),
-- w Ustawieniach: ustawić treść i grafikę pieczątki oraz zobaczyć czytnik
+- w Ustawieniach: ustawić treść i grafikę pieczątki (jest kilka gotowych),
+  poziom podpisu, domyślne usuwanie właściwości oraz zobaczyć czytnik
   i certyfikaty.
 
 Przed pytaniem o PIN program sprawdza, czy czytnik z kartą jest podłączony.
 PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 **Kilka błędnych prób blokuje kartę.**
+
+## Poziom podpisu i znacznik czasu
+
+| Poziom | Co zawiera | Wymaga |
+|---|---|---|
+| B-B (domyślny) | sam podpis | tylko karty |
+| B-T | podpis i znacznik czasu | serwera TSA |
+| B-LT | B-T oraz certyfikaty i listy CRL potrzebne do walidacji po latach | serwera TSA i internetu |
+
+Adres serwera znacznika czasu (TSA, to nie serwer NTP) podaje dostawca usługi;
+kwalifikowany znacznik czasu jest zwykle płatny. Login i hasło można podać
+w adresie (`https://login:haslo@serwer/`), ale zapisują się wtedy jawnym
+tekstem w `~/.config/podpisz-pades.json`. Znacznik czasu poświadcza faktyczną
+chwilę podpisu, także gdy w programie wpisano własną datę.
+
+W B-LT łańcuch kończy się na urzędzie wydającym certyfikat, jeśli ten nie
+wskazuje swojego wydawcy (tak jest w EuroCert), a unieważnienie sprawdzane jest
+na listach CRL (bez OCSP). B-T i B-LT przetestowano na testowym urzędzie
+i serwerze czasu, **nie z prawdziwą usługą TSA**.
 
 ## Karta i certyfikat
 

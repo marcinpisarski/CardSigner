@@ -107,13 +107,16 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--certs"]:
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
     sys.exit()
 
+import asyncio
+import hashlib
 import getpass
+import urllib.request
 import io
 import socket
 import struct
 import time
 import warnings
-from datetime import datetime
+from datetime import datetime, timezone
 
 warnings.filterwarnings("ignore")
 
@@ -130,6 +133,10 @@ from pyhanko.sign import signers
 from pyhanko.sign.signers import pdf_signer
 from pyhanko.pdf_utils.font.opentype import GlyphAccumulatorFactory
 from pyhanko.pdf_utils.text import TextBoxStyle
+from pyhanko.sign.timestamps import HTTPTimeStamper, TimestampRequestError
+from pyhanko.sign.validation.dss import DocumentSecurityStore
+from cryptography import x509 as cx509
+from asn1crypto import cms, crl, pem, x509
 from pyhanko.sign.fields import (SigFieldSpec, SigSeedSubFilter, VisibleSigSettings,
                                  enumerate_sig_fields)
 from pyhanko.stamp import TextStampStyle
@@ -372,12 +379,136 @@ def stamp_rect(reader, place):
     return tuple(round(n) for n in (x, y - place["height"], x + place["width"], y))
 
 
-def make_signature(writer, meta, signer, place, when=None, clean=False):
+NO_TSA = ("Serwer znacznika czasu (TSA) nie odpowiada lub odrzucił żądanie. "
+          "Sprawdź adres i połączenie z internetem.")
+NO_LT = ("Nie udało się zebrać danych do B-LT (certyfikaty wydawców, CRL/OCSP). "
+         "Sprawdź internet i zegar komputera.")
+
+
+def issuer_chain(cert):
+    """Certyfikaty wydawców wskazane w samym certyfikacie (AIA), aż do
+    głównego. Służą tylko do zebrania danych walidacyjnych dla B-LT; o zaufaniu
+    i tak decyduje odbiorca na podstawie własnej listy."""
+    chain = []
+    while len(chain) < 6 and cert.self_signed == "no":
+        access = cert.authority_information_access_value
+        urls = [a["access_location"].native for a in access or ()
+                if a["access_method"].native == "ca_issuers"]
+        urls = [u for u in urls if u.startswith(("http://", "https://"))]
+        if not urls:
+            break
+        with urllib.request.urlopen(urls[0], timeout=20) as response:
+            data = response.read(1_000_000)
+        if data.startswith(b"-----"):
+            data = pem.unarmor(data)[2]
+        try:
+            cert = x509.Certificate.load(data, strict=True)
+            cert.subject.native
+        except ValueError:  # paczka PKCS#7
+            certs = cms.ContentInfo.load(data)["content"]["certificates"]
+            cert = next(c.chosen for c in certs
+                        if c.chosen.subject == cert.issuer)
+        chain.append(cert)
+    return chain
+
+
+def verified_crl(cert, issuer):
+    """Lista CRL wydawcy: z jego podpisem, aktualna i bez tego certyfikatu."""
+    urls = [name.native
+            for point in (cert.crl_distribution_points_value or ())
+            for name in point["distribution_point"].chosen
+            if name.name == "uniform_resource_identifier"]
+    problem = "certyfikat nie wskazuje listy CRL"
+    for url in urls:
+        if not url.startswith(("http://", "https://")):
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=20) as response:
+                data = response.read(20_000_000)
+            if data.startswith(b"-----"):
+                data = pem.unarmor(data)[2]
+            parsed = cx509.load_der_x509_crl(data)
+            key = cx509.load_der_x509_certificate(issuer.dump()).public_key()
+            if not parsed.is_signature_valid(key):
+                problem = "zły podpis listy CRL"
+            elif (parsed.next_update_utc
+                  and parsed.next_update_utc < datetime.now(timezone.utc)):
+                problem = "lista CRL jest nieaktualna (sprawdź zegar komputera)"
+            elif parsed.get_revoked_certificate_by_serial_number(
+                    cert.serial_number) is not None:
+                raise ValueError(f"{NO_LT} Certyfikat jest unieważniony: "
+                                 f"{cert.subject.native.get('common_name')}.")
+            else:
+                return crl.CertificateList.load(data)
+        except OSError as e:
+            problem = str(e)
+    raise ValueError(f"{NO_LT} ({problem})")
+
+
+def long_term_data(signer, timestamper):
+    """(certyfikaty, listy CRL) do słownika DSS, dla podpisu i znacznika czasu.
+    Zbierane przed podpisaniem, żeby przy błędzie nie powstał niepełny plik.
+
+    Łańcuch kończy się na urzędzie wydającym (w eIDAS to on jest na liście TSL)
+    albo wyżej, jeśli da się tam dojść. Walidator biblioteki nie radzi sobie z
+    takim łańcuchem, więc listy CRL sprawdzamy sami."""
+    digest = hashlib.sha256(b"probe").digest()
+    token = asyncio.run(timestamper.async_timestamp(digest, "sha256"))
+    tsa_certs = [c.chosen for c in token["content"]["certificates"]]
+    sid = token["content"]["signer_infos"][0]["sid"].chosen
+    tsa = next((c for c in tsa_certs
+                if c.serial_number == sid["serial_number"].native), tsa_certs[0])
+    certs, crls = {}, {}
+    for leaf, known in ((signer.signing_cert, []), (tsa, tsa_certs)):
+        chain = [leaf]
+        while chain[-1].self_signed == "no" and len(chain) < 8:
+            parent = next((c for c in known
+                           if c.subject == chain[-1].issuer), None)
+            if parent is None:
+                chain += issuer_chain(chain[-1])
+                break
+            chain.append(parent)
+        if len(chain) < 2 and leaf.self_signed == "no":
+            raise ValueError(f"{NO_LT} (brak certyfikatu wydawcy dla "
+                             f"{leaf.subject.native.get('common_name')})")
+        for cert in chain:
+            certs[cert.sha256] = cert
+        for cert, issuer in zip(chain, chain[1:]):
+            crls[cert.sha256] = verified_crl(cert, issuer)
+    return list(certs.values()), list(crls.values())
+
+
+def add_long_term_data(data, password, certs, crls):
+    writer = pdf_writer(data, password, strict=False)
+    DocumentSecurityStore.supply_dss_in_writer(
+        writer, None, certs=certs, crls=crls)
+    out = io.BytesIO()
+    writer.write(out)
+    return out
+
+
+def signature_level(options):
+    """(poziom, adres TSA) z żądania okna, a w terminalu z ustawień."""
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = {}
+    level = options.get("level", cfg.get("level", "b"))
+    url = (options.get("tsa", cfg.get("tsa")) or "").strip()
+    if level != "b" and not url:
+        raise ValueError("Znacznik czasu wymaga adresu serwera TSA "
+                         "(Ustawienia → Podpis).")
+    return level, url
+
+
+def make_signature(writer, meta, signer, place, when=None, clean=False,
+                   timestamper=None):
     if when or clean:
         # bez tego pyHanko dopisałby właściwości z bieżącą datą
         writer._update_meta = lambda: None
     if not place:
-        return signers.sign_pdf(writer, meta, signer)
+        return signers.sign_pdf(writer, meta, signer, timestamper=timestamper)
     spec = SigFieldSpec(
         meta.field_name, on_page=place["page"],
         box=stamp_rect(writer.prev, place),
@@ -387,8 +518,8 @@ def make_signature(writer, meta, signer, place, when=None, clean=False):
     params = {"name": signer.signing_cert.subject.native["common_name"]}
     if when:
         params["ts"] = when.strftime(style.timestamp_format)
-    return signers.PdfSigner(meta, signer, stamp_style=style, new_field_spec=spec
-                             ).sign_pdf(writer, appearance_text_params=params)
+    return signers.PdfSigner(meta, signer, stamp_style=style, new_field_spec=spec,
+                             timestamper=timestamper).sign_pdf(writer, appearance_text_params=params)
 
 
 def sign_file(signer, path, out=None, options=None, password=None):
@@ -415,6 +546,16 @@ def sign_file(signer, path, out=None, options=None, password=None):
             raise ValueError("Plik ma już podpisy. Czyszczenie właściwości "
                              "by je unieważniło.")
         original = clean_properties(original, password)
+    level, url = signature_level(options)
+    timestamper = HTTPTimeStamper(url, timeout=30) if level != "b" else None
+    long_term = None
+    if level == "lt":
+        try:
+            long_term = long_term_data(signer, timestamper)
+        except TimestampRequestError as e:
+            raise ValueError(NO_TSA) from e
+        except (OSError, LookupError, StopIteration) as e:
+            raise ValueError(f"{NO_LT} ({e})") from e
     meta = signers.PdfSignatureMetadata(
         field_name=next_field_name(original, password),
         subfilter=SigSeedSubFilter.PADES,
@@ -424,7 +565,10 @@ def sign_file(signer, path, out=None, options=None, password=None):
     restore = set_signing_time(when) if when else None
     try:
         data = make_signature(
-            pdf_writer(original, password), meta, signer, place, when, clean)
+            pdf_writer(original, password), meta, signer, place, when, clean,
+            timestamper)
+    except TimestampRequestError as e:
+        raise ValueError(NO_TSA) from e
     except PdfError:
         # Uszkodzona struktura PDF. Plik z podpisami wolno tylko dopisywać,
         # plik bez podpisów można bezpiecznie przepisać na czysto.
@@ -436,10 +580,13 @@ def sign_file(signer, path, out=None, options=None, password=None):
             clean = io.BytesIO()
             copy_into_new_writer(reader).write(clean)
             writer = IncrementalPdfFileWriter(clean)
-        data = make_signature(writer, meta, signer, place, when, clean)
+        data = make_signature(writer, meta, signer, place, when, clean,
+                              timestamper)
     finally:
         if restore:
             pdf_signer.PdfSigningSession.__init__ = restore
+    if long_term:
+        data = add_long_term_data(data.getvalue(), password, *long_term)
     with open(out, "xb") as dst:
         dst.write(data.getbuffer())
     return out

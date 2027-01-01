@@ -17,10 +17,10 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QHBoxLayout, QLabel, QLineEdit, QMenuBar,
                              QMessageBox, QProgressBar, QPushButton, QScrollArea,
                              QSizePolicy, QSlider, QSpinBox, QStackedWidget,
-                             QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
+                             QMenu, QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
@@ -115,6 +115,10 @@ QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 
 
 IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
+GRAPHICS = os.path.expanduser("~/.local/share/podpisz-pades/grafiki")
+LEVELS = (("b", "PAdES B-B", "B-B: sam podpis"),
+          ("t", "PAdES B-T", "B-T: ze znacznikiem czasu"),
+          ("lt", "PAdES B-LT", "B-LT: ze znacznikiem i danymi do walidacji po latach"))
 # te same wartości domyślne i kolejność wierszy co w podpisz-pades-gui
 STAMP_DEFAULT = {"header": "Podpisano kwalifikowanym\npodpisem elektronicznym",
                  "name": True, "date": True, "issuer": False, "serial": False,
@@ -803,6 +807,15 @@ class StampEditor(QWidget):
         row = QHBoxLayout()
         choose = button("Wybierz grafikę…", "open")
         choose.clicked.connect(self.choose_image)
+        ready = button("Gotowe grafiki")
+        menu = QMenu(ready)
+        for name in sorted(os.listdir(GRAPHICS) if os.path.isdir(GRAPHICS) else ()):
+            path = os.path.join(GRAPHICS, name)
+            title = os.path.splitext(name)[0].replace("-", " ").capitalize()
+            menu.addAction(QIcon(path), title,
+                           lambda path=path: self.set_image(path))
+        ready.setMenu(menu)
+        ready.setEnabled(not menu.isEmpty())
         self.remove = button("Usuń grafikę")
         self.remove.clicked.connect(self.remove_image)
         self.position = QComboBox()
@@ -811,6 +824,7 @@ class StampEditor(QWidget):
                           ("background", "W tle (jasna)")):
             self.position.addItem(text, key)
         self.position.setCurrentIndex(max(self.position.findData(cfg["image_pos"]), 0))
+        row.addWidget(ready)
         row.addWidget(choose)
         row.addWidget(self.remove)
         row.addWidget(self.position)
@@ -885,6 +899,19 @@ class Settings(QDialog):
         box.addWidget(self.ntp)
         field(box, "Serwer czasu (NTP)", self.server)
         field(box, "Domyślny dopisek do nazwy", self.suffix)
+        cfg = load_config()
+        self.clean = Toggle("Domyślnie usuwaj właściwości pliku",
+                            "autor, tytuł, daty; nie dotyczy plików już podpisanych")
+        self.clean.setChecked(cfg.get("clean", False))
+        box.addWidget(self.clean)
+        self.level = QComboBox()
+        for key, _, text in LEVELS:
+            self.level.addItem(text, key)
+        self.level.setCurrentIndex(max(self.level.findData(cfg.get("level", "b")), 0))
+        field(box, "Poziom podpisu", self.level)
+        self.tsa = QLineEdit(cfg.get("tsa", ""))
+        self.tsa.setPlaceholderText("adres od dostawcy usługi (dla B-T i B-LT)")
+        field(box, "Serwer znacznika czasu (TSA)", self.tsa)
         box.addStretch()
         general.setFrameShape(QFrame.Shape.NoFrame)
         general.setProperty("role", "")
@@ -1318,7 +1345,7 @@ class Picker(QDialog):
         self.progress = QProgressBar(minimum=0, maximum=0, textVisible=False)
         self.ok = button("Podpisz dokument", "pen", "primary", color="white", size=20)
         self.ok.clicked.connect(self.choose)
-        note = label("W następnym kroku podasz PIN", "muted")
+        self.note = note = label("", "muted", True)
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for w in (self.status, self.progress, self.ok, note):
             bottom.addWidget(w)
@@ -1395,6 +1422,13 @@ class Picker(QDialog):
             "Według zegara tego komputera.",
             f"Czas pobierany z {self.server} w chwili podpisu.",
             "Data wpisana ręcznie, tylko dla tego uruchomienia.")[source])
+        level = load_config().get("level", "b")
+        text = f"{dict((k, n) for k, n, _ in LEVELS).get(level, 'PAdES B-B')} · "
+        text += "w następnym kroku podasz PIN"
+        if level != "b" and source == 2:
+            text += ". Znacznik czasu pokaże faktyczną chwilę podpisu."
+        if hasattr(self, "note"):
+            self.note.setText(text)
         self.view.update()
 
     def stamp_changed(self, on):
@@ -1484,6 +1518,7 @@ class Picker(QDialog):
             self.shown, self.signed = copy, result["signed"]
             self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
                                else "autor, tytuł, daty, program")
+            self.apply_clean_default()
             self.show_meta()
             self.loading()
             self.run("info", "pdfinfo", [self.shown], self.got_info)
@@ -1526,6 +1561,11 @@ class Picker(QDialog):
         save_config(ntp=ntp, server=self.server, suffix=suffix,
                     stamp=dialog.stamp.config())
         self.view.load_stamp()
+        save_config(clean=dialog.clean.isChecked(),
+                    level=dialog.level.currentData(), tsa=dialog.tsa.text().strip())
+        if self.signed is False:
+            self.clean.setChecked(dialog.clean.isChecked())
+        self.time_changed()
 
     def show_help(self):
         QMessageBox.information(self, "Jak podpisać plik",
@@ -1645,7 +1685,11 @@ class Picker(QDialog):
         self.signed = "Signature #" in output
         self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
                            else "autor, tytuł, daty, program")
+        self.apply_clean_default()
         self.show_meta()
+
+    def apply_clean_default(self):
+        self.clean.setChecked(not self.signed and load_config().get("clean", False))
 
     def render(self, dpi):
         page = self.pages.value()
@@ -1786,7 +1830,9 @@ class Picker(QDialog):
         save_config(ntp=bool(ntp), server=self.server)
         self.sign({**place, "ntp": self.server if source == 1 else None,
                    "suffix": self.suffix.text().strip(), "date": date,
-                   "clean": self.clean.isChecked() and self.signed is False})
+                   "clean": self.clean.isChecked() and self.signed is False,
+                   "level": load_config().get("level", "b"),
+                   "tsa": load_config().get("tsa", "")})
 
     def sign(self, options, error=None):
         """PIN zawsze wpisuje człowiek: po błędzie pytamy od nowa."""

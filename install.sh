@@ -12,3 +12,6 @@ done
 sed "s|/home/marcin/|$HOME/|g" kde/podpisz-pades.desktop > "$menu/podpisz-pades.desktop"
 chmod 755 "$menu/podpisz-pades.desktop"
 echo "Zainstalowano w $bin"
+graf="$HOME/.local/share/podpisz-pades/grafiki"
+mkdir -p "$graf"
+cp grafiki/*.png "$graf/"
