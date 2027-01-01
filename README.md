@@ -13,6 +13,27 @@ Wersja 1.5.0, autor: marcinpisarski.
 > niżej. Poprawka została zgłoszona do projektu OpenSC jako
 > [pull request #4087](https://github.com/OpenSC/OpenSC/pull/4087).
 
+## Zrzuty ekranu
+
+Dane na zrzutach (osoba, karta, urząd certyfikacji) są przykładowe.
+
+![Okno programu z podglądem dokumentu i pieczątką](docs/okno-pl.png)
+
+| Ustawienia: podpis | Ustawienia: pieczątka |
+|---|---|
+| ![Ustawienia podpisu](docs/ustawienia-podpis.png) | ![Edytor pieczątki](docs/ustawienia-pieczatka.png) |
+
+Okno PIN pokazuje, którego certyfikatu i karty dotyczy:
+
+<img src="docs/pin.png" alt="Okno PIN" width="360">
+
+<details>
+<summary>English version</summary>
+
+![Main window in English](docs/okno-en.png)
+
+</details>
+
 ## Sprzęt, na którym działa
 
 | Element | Dane |
@@ -129,6 +150,43 @@ W oknie można:
 Przed pytaniem o PIN program sprawdza, czy czytnik z kartą jest podłączony.
 PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 **Kilka błędnych prób blokuje kartę.**
+
+## Tryb terminalowy
+
+    podpisz-pades plik.pdf                 # wynik: plik_podpisany.pdf
+    podpisz-pades plik.pdf wynik.pdf       # własna nazwa wyniku
+
+Jeśli powłoka nie znajduje polecenia, użyj `~/.local/bin/podpisz-pades`.
+
+Program pyta kolejno o:
+
+1. **hasło do pliku PDF**, tylko gdy plik jest zabezpieczony (puste przerywa),
+2. **numer certyfikatu**, tylko gdy na karcie lub w czytnikach jest ich kilka,
+3. **PIN karty** (nie jest wyświetlany; pusty przerywa).
+
+PIN i hasło można wpisać tylko interaktywnie; nie ma na nie opcji w wierszu
+poleceń.
+
+Czym różni się od okna:
+
+- podpis jest **niewidoczny** (bez pieczątki na stronie),
+- domyślna nazwa to `_podpisany` (`_signed` po angielsku), a gdy taki plik już
+  jest, dopisywany jest numer; dopisek z Ustawień nie jest używany,
+- istniejącego pliku wskazanego jako wynik program nie nadpisze,
+- właściwości pliku nie są usuwane,
+- czas z serwera NTP, poziom podpisu (B-B, B-T, B-LT), adres TSA i treść
+  „powód” oraz „miejsce” pochodzą z ustawień okna.
+
+Język można wymusić dla jednego wywołania:
+
+    PODPISZ_PADES_LANG=en podpisz-pades plik.pdf
+
+Kilka plików po kolei (PIN trzeba podać przy każdym):
+
+    for f in *.pdf; do podpisz-pades "$f"; done
+
+Kod wyjścia różny od zera oznacza błąd. Po błędnym PIN-ie przerwij pętlę
+(Ctrl+C), żeby nie zablokować karty.
 
 ## Język / Language
 
