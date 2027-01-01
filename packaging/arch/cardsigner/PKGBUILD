@@ -1,6 +1,6 @@
 # Maintainer: Marcin Pisarski <https://github.com/marcinpisarski>
 pkgname=cardsigner
-pkgver=1.8.2
+pkgver=1.8.3
 pkgrel=1
 pkgdesc='PAdES signing of PDF files with a smart card (Qt window, KDE menu, terminal)'
 arch=('any')
@@ -14,7 +14,7 @@ depends=(
 )
 optdepends=('opensc-cardos-6282: OpenSC with the fix needed by EuroCert (CardOS 5.3) cards')
 makedepends=('git')
-source=("git+$url.git#commit=3caefbb4d9313d559283d5ac7d2851233af7f98a")
+source=("git+$url.git#commit=065d89305037228ae10904c3aba4b3d0b8965013")
 sha256sums=('SKIP')  # the commit hash above pins the content
 
 package() {
