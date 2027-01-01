@@ -5,7 +5,7 @@ certyfikatem EuroCert na Linuksie**. Daje okno z podglądem dokumentu, wyborem
 miejsca i treści pieczątki oraz pozycję w menu KDE. Podpis ma format
 PAdES: B-B, B-T lub B-LT.
 
-Wersja 1.4.0, autor: marcinpisarski.
+Wersja 1.5.0, autor: marcinpisarski.
 
 > **Ważne:** do obsługi karty EuroCert potrzebna jest **poprawka (patch)
 > biblioteki OpenSC**. Bez niej karta pokazuje certyfikaty i klucze, ale nie
@@ -129,6 +129,19 @@ W oknie można:
 Przed pytaniem o PIN program sprawdza, czy czytnik z kartą jest podłączony.
 PIN wpisuje się tylko w oknie programu lub w terminalu; nie jest zapisywany.
 **Kilka błędnych prób blokuje kartę.**
+
+## Język / Language
+
+Polski i angielski. Domyślnie według języka systemu (polski dla `pl_*`,
+inaczej angielski); można go wymusić w Ustawienia → Podpis → „Język /
+Language” (działa po ponownym uruchomieniu). Język obejmuje też domyślny
+dopisek do nazwy (`_podpisany` / `_signed`) i teksty pieczątki.
+
+The program is available in Polish and English. It follows the system language;
+you can override it in Settings → Signature → “Język / Language” (restart
+required). Installation steps below are in Polish; the commands are the same.
+
+Tłumaczenie jest w `lang/en.json` (klucz to tekst polski).
 
 ## Poziom podpisu i znacznik czasu
 

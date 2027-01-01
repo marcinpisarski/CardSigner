@@ -12,6 +12,57 @@ if __name__ == "__main__" and sys.argv[1:2] not in (["--terminal"], ["--sign"],
 import json
 
 LIB = os.path.expanduser("~/.local/opensc-eurocert/lib/opensc-pkcs11.so")
+def ui_language():
+    """"pl" lub "en": z ustawień, a bez wyboru według języka systemu."""
+    chosen = os.environ.get("PODPISZ_PADES_LANG")
+    if not chosen:
+        try:
+            with open(os.path.expanduser("~/.config/podpisz-pades.json")) as f:
+                chosen = json.load(f).get("lang")
+        except (OSError, ValueError):
+            chosen = None
+    if chosen not in ("pl", "en"):
+        system = next((os.environ[v] for v in ("LC_ALL", "LC_MESSAGES", "LANG")
+                       if os.environ.get(v)), "")
+        chosen = "pl" if system.startswith("pl") else "en"
+    return chosen
+
+
+def load_catalogue():
+    if LANG == "pl":
+        return {}
+    try:
+        with open(os.path.expanduser("~/.local/share/podpisz-pades/en.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+LANG = ui_language()
+# podprocesy (z LC_ALL=C) mają mówić tym samym językiem
+os.environ["PODPISZ_PADES_LANG"] = LANG
+CATALOGUE = load_catalogue()
+
+
+def tr(text):
+    """Teksty źródłowe są polskie; brak tłumaczenia zostawia oryginał."""
+    return CATALOGUE.get(text, text)
+
+# wartości domyślne w obu językach: zapisana domyślna podąża za językiem programu
+DEFAULT_HEADERS = ("Podpisano kwalifikowanym\npodpisem elektronicznym",
+                   "Signed with a qualified\nelectronic signature")
+
+
+def saved_stamp(saved):
+    if saved.get("header") in DEFAULT_HEADERS:
+        saved = {k: v for k, v in saved.items() if k != "header"}
+    return saved
+
+
+def saved_suffix(saved):
+    return tr("_podpisany") if saved in (None, "_podpisany", "_signed") else saved
+
+
 CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
 
 
@@ -55,9 +106,9 @@ def chosen_card(wanted=None):
                 or not wanted and cert["active"]):
             return token, bytes.fromhex(cert["id"])
     if wanted:
-        raise ValueError("Wybrany certyfikat nie jest już dostępny. "
-                         "Włóż właściwą kartę.")
-    raise ValueError("Brak certyfikatu: podłącz czytnik z kartą.")
+        raise ValueError(tr("Wybrany certyfikat nie jest już dostępny. "
+                         "Włóż właściwą kartę."))
+    raise ValueError(tr("Brak certyfikatu: podłącz czytnik z kartą."))
 
 
 def list_certificates():
@@ -151,7 +202,7 @@ FONT = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
 
 
 IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
-STAMP_DEFAULT = {"header": "Podpisano kwalifikowanym\npodpisem elektronicznym",
+STAMP_DEFAULT = {"header": tr("Podpisano kwalifikowanym\npodpisem elektronicznym"),
                  "name": True, "date": True, "issuer": False, "serial": False,
                  "extra": "", "reason": "", "location": "", "border": True,
                  "image": False, "image_pos": "left"}
@@ -164,13 +215,13 @@ def stamp_config():
             saved = json.load(f).get("stamp", {})
     except (OSError, ValueError):
         saved = {}
-    return {**STAMP_DEFAULT, **saved}
+    return {**STAMP_DEFAULT, **saved_stamp(saved)}
 
 
 def wrap_serial(number):
     """Długi numer w dwóch wierszach, żeby nie pomniejszał całej pieczątki."""
     half = (len(number) + 1) // 2
-    return f"Nr certyfikatu:\n{number[:half]}\n{number[half:]}"
+    return tr("Nr certyfikatu:\n{0}\n{1}").format(number[:half], number[half:])
 
 
 def stamp_text(cfg, cert):
@@ -178,12 +229,12 @@ def stamp_text(cfg, cert):
     literal = lambda t: t.strip().replace("%", "%%")
     lines = [literal(cfg["header"]), "%(name)s" if cfg["name"] else "",
              literal(cfg["extra"]),
-             "Wystawca: " + literal(cert.issuer.native.get("common_name", "?"))
+             tr("Wystawca: ") + literal(cert.issuer.native.get("common_name", "?"))
              if cfg["issuer"] else "",
              wrap_serial(f"{cert.serial_number:X}") if cfg["serial"] else "",
-             "Powód: " + literal(cfg["reason"]) if cfg["reason"].strip() else "",
-             "Miejsce: " + literal(cfg["location"]) if cfg["location"].strip() else "",
-             "Data: %(ts)s" if cfg["date"] else ""]
+             tr("Powód: ") + literal(cfg["reason"]) if cfg["reason"].strip() else "",
+             tr("Miejsce: ") + literal(cfg["location"]) if cfg["location"].strip() else "",
+             tr("Data: %(ts)s") if cfg["date"] else ""]
     return "\n".join(l for l in lines if l) or (" " if cfg["image"] else "%(name)s")
 
 
@@ -191,8 +242,8 @@ def stamp_style(cfg, cert, width, height):
     extra = {}
     if cfg["image"]:
         if not os.path.isfile(IMAGE):
-            raise ValueError("Brak pliku grafiki pieczątki. Wybierz ją ponownie "
-                             "w Ustawieniach.")
+            raise ValueError(tr("Brak pliku grafiki pieczątki. Wybierz ją ponownie "
+                             "w Ustawieniach."))
         extra["background"] = PdfImage(IMAGE)
         fit = InnerScaling.STRETCH_TO_FIT
         mid = AxisAlignment.ALIGN_MID
@@ -249,9 +300,9 @@ def query_time(server):
             delay = (time.monotonic() - start) / 2
         if (len(reply) < 48 or reply[24:32] != nonce or reply[0] & 7 != 4
                 or reply[0] >> 6 == 3 or not 0 < reply[1] < 16):
-            raise OSError("nieprawidłowa odpowiedź")
+            raise OSError(tr("nieprawidłowa odpowiedź"))
     except OSError as e:
-        raise ValueError(f"Nie można pobrać czasu z serwera {server}: {e}")
+        raise ValueError(tr("Nie można pobrać czasu z serwera {0}: {1}").format(server, e))
     seconds, fraction = struct.unpack("!II", reply[40:48])
     stamp = seconds - 2208988800 + fraction / 2**32 + delay
     if seconds < 2**31:  # kolejna era NTP (po 2036 r.)
@@ -265,8 +316,7 @@ def check_validity(signer, when, what):
     end = validity["not_after"].native
     if not start <= when <= end:
         raise ValueError(
-            f"{what} ({when:%d.%m.%Y}) jest poza okresem ważności certyfikatu "
-            f"({start:%d.%m.%Y} - {end:%d.%m.%Y}).")
+            tr("{0} ({1:%d.%m.%Y}) jest poza okresem ważności certyfikatu ({2:%d.%m.%Y} - {3:%d.%m.%Y}).").format(what, when, start, end))
 
 
 class PasswordError(ValueError):
@@ -278,7 +328,7 @@ def open_reader(data, password, strict=False):
     reader = PdfFileReader(io.BytesIO(data), strict=strict)
     if reader.security_handler is not None:
         if reader.decrypt(password or "").status == AuthStatus.FAILED:
-            raise PasswordError("Błędne hasło do pliku PDF.")
+            raise PasswordError(tr("Błędne hasło do pliku PDF."))
     return reader
 
 
@@ -344,7 +394,7 @@ def next_field_name(data, password=None):
     return f"Signature{number}"
 
 
-def output_path(path, suffix="_podpisany"):
+def output_path(path, suffix=tr("_podpisany")):
     base = os.path.splitext(path)[0] + suffix.replace("/", "_")
     out, n = base + ".pdf", 2
     while os.path.exists(out):
@@ -379,10 +429,10 @@ def stamp_rect(reader, place):
     return tuple(round(n) for n in (x, y - place["height"], x + place["width"], y))
 
 
-NO_TSA = ("Serwer znacznika czasu (TSA) nie odpowiada lub odrzucił żądanie. "
-          "Sprawdź adres i połączenie z internetem.")
-NO_LT = ("Nie udało się zebrać danych do B-LT (certyfikaty wydawców, CRL/OCSP). "
-         "Sprawdź internet i zegar komputera.")
+NO_TSA = (tr("Serwer znacznika czasu (TSA) nie odpowiada lub odrzucił żądanie. "
+          "Sprawdź adres i połączenie z internetem."))
+NO_LT = (tr("Nie udało się zebrać danych do B-LT (certyfikaty wydawców, CRL/OCSP). "
+         "Sprawdź internet i zegar komputera."))
 
 
 def issuer_chain(cert):
@@ -418,7 +468,7 @@ def verified_crl(cert, issuer):
             for point in (cert.crl_distribution_points_value or ())
             for name in point["distribution_point"].chosen
             if name.name == "uniform_resource_identifier"]
-    problem = "certyfikat nie wskazuje listy CRL"
+    problem = tr("certyfikat nie wskazuje listy CRL")
     for url in urls:
         if not url.startswith(("http://", "https://")):
             continue
@@ -430,14 +480,13 @@ def verified_crl(cert, issuer):
             parsed = cx509.load_der_x509_crl(data)
             key = cx509.load_der_x509_certificate(issuer.dump()).public_key()
             if not parsed.is_signature_valid(key):
-                problem = "zły podpis listy CRL"
+                problem = tr("zły podpis listy CRL")
             elif (parsed.next_update_utc
                   and parsed.next_update_utc < datetime.now(timezone.utc)):
-                problem = "lista CRL jest nieaktualna (sprawdź zegar komputera)"
+                problem = tr("lista CRL jest nieaktualna (sprawdź zegar komputera)")
             elif parsed.get_revoked_certificate_by_serial_number(
                     cert.serial_number) is not None:
-                raise ValueError(f"{NO_LT} Certyfikat jest unieważniony: "
-                                 f"{cert.subject.native.get('common_name')}.")
+                raise ValueError(tr("{0} Certyfikat jest unieważniony: {1}.").format(NO_LT, cert.subject.native.get('common_name')))
             else:
                 return crl.CertificateList.load(data)
         except OSError as e:
@@ -469,8 +518,7 @@ def long_term_data(signer, timestamper):
                 break
             chain.append(parent)
         if len(chain) < 2 and leaf.self_signed == "no":
-            raise ValueError(f"{NO_LT} (brak certyfikatu wydawcy dla "
-                             f"{leaf.subject.native.get('common_name')})")
+            raise ValueError(tr("{0} (brak certyfikatu wydawcy dla {1})").format(NO_LT, leaf.subject.native.get('common_name')))
         for cert in chain:
             certs[cert.sha256] = cert
         for cert, issuer in zip(chain, chain[1:]):
@@ -497,8 +545,8 @@ def signature_level(options):
     level = options.get("level", cfg.get("level", "b"))
     url = (options.get("tsa", cfg.get("tsa")) or "").strip()
     if level != "b" and not url:
-        raise ValueError("Znacznik czasu wymaga adresu serwera TSA "
-                         "(Ustawienia → Podpis).")
+        raise ValueError(tr("Znacznik czasu wymaga adresu serwera TSA "
+                         "(Ustawienia → Podpis)."))
     return level, url
 
 
@@ -529,22 +577,22 @@ def sign_file(signer, path, out=None, options=None, password=None):
     if options.get("date"):
         when = datetime.fromisoformat(options["date"]).replace(
             tzinfo=tzlocal.get_localzone())
-        check_validity(signer, when, "Własna data")
+        check_validity(signer, when, tr("Własna data"))
     else:
         server = options["ntp"] if "ntp" in options else saved_server()
         if server:
             when = server_time(server)
-            check_validity(signer, when, "Czas z serwera")
+            check_validity(signer, when, tr("Czas z serwera"))
         else:
             check_validity(signer, datetime.now(tzlocal.get_localzone()),
-                           "Zegar komputera (włącz czas z serwera)")
-    out = out or output_path(path, options.get("suffix", "_podpisany"))
+                           tr("Zegar komputera (włącz czas z serwera)"))
+    out = out or output_path(path, options.get("suffix", tr("_podpisany")))
     with open(path, "rb") as src:
         original = src.read()
     if clean:
         if open_reader(original, password).embedded_signatures:
-            raise ValueError("Plik ma już podpisy. Czyszczenie właściwości "
-                             "by je unieważniło.")
+            raise ValueError(tr("Plik ma już podpisy. Czyszczenie właściwości "
+                             "by je unieważniło."))
         original = clean_properties(original, password)
     level, url = signature_level(options)
     timestamper = HTTPTimeStamper(url, timeout=30) if level != "b" else None
@@ -600,10 +648,10 @@ def open_card(pin, token):
 def terminal(args):
 
     if not 1 <= len(args) <= 2 or not os.path.isfile(args[0]):
-        sys.exit("Użycie: podpisz-pades plik.pdf [wynik.pdf]")
+        sys.exit(tr("Użycie: podpisz-pades plik.pdf [wynik.pdf]"))
     out = args[1] if len(args) == 2 else None
     if out and os.path.exists(out):
-        sys.exit(f"Plik już istnieje: {out}")
+        sys.exit(tr("Plik już istnieje: {0}").format(out))
     password = None
     while True:
         try:
@@ -611,41 +659,40 @@ def terminal(args):
                 open_reader(f.read(), password)
             break
         except PasswordError:
-            password = getpass.getpass("Hasło do pliku PDF (puste = przerwij): ")
+            password = getpass.getpass(tr("Hasło do pliku PDF (puste = przerwij): "))
             if not password:
                 return
         except PdfError:
             break
     certs = sorted(usable_certificates(), key=lambda tc: tc[1]["expired"])
     if not certs:
-        sys.exit("Brak certyfikatu: podłącz czytnik z kartą.")
+        sys.exit(tr("Brak certyfikatu: podłącz czytnik z kartą."))
     picked = [(t, c) for t, c in certs if c["active"]]
     if len(certs) > 1:
         for number, (t, c) in enumerate(certs, 1):
-            state = "WYGASŁ" if c["expired"] else "ważny do"
-            print(f"{number}. {state} {c['to']} · {c['name']} · {c['issuer']} "
-                  f"· nr …{c['serial'][-6:]} · {t}")
-        answer = input("Numer certyfikatu: ").strip()
+            state = tr("WYGASŁ") if c["expired"] else tr("ważny do")
+            print(tr("{0}. {1} {2} · {3} · {4} · nr …{5} · {6}").format(number, state, c['to'], c['name'], c['issuer'], c['serial'][-6:], t))
+        answer = input(tr("Numer certyfikatu: ")).strip()
         if not answer.isdigit() or not 0 < int(answer) <= len(certs):
             return
         picked = [certs[int(answer) - 1]]
     token, cert = (picked or certs)[0]
     key_id = bytes.fromhex(cert["id"])
-    print(f"Podpisuje: {cert['name']} (karta: {token})")
-    pin = getpass.getpass("PIN do karty: ")
+    print(tr("Podpisuje: {0} (karta: {1})").format(cert['name'], token))
+    pin = getpass.getpass(tr("PIN do karty: "))
     if not pin:
         return
     try:
         with open_card(pin, token) as session:
             signer = PKCS11Signer(session, cert_id=key_id, key_id=key_id,
                                   use_raw_mechanism=True)
-            print("Zapisano:", sign_file(signer, args[0], out, password=password))
+            print(tr("Zapisano:"), sign_file(signer, args[0], out, password=password))
     except pkcs11.exceptions.PinIncorrect:
-        sys.exit("Błędny PIN. Po kilku błędnych próbach karta się zablokuje.")
+        sys.exit(tr("Błędny PIN. Po kilku błędnych próbach karta się zablokuje."))
     except pkcs11.exceptions.PinLocked:
-        sys.exit("PIN jest zablokowany. Skontaktuj się z EuroCert.")
+        sys.exit(tr("PIN jest zablokowany. Skontaktuj się z EuroCert."))
     except Exception as e:
-        sys.exit(f"Błąd: {type(e).__name__}: {e}")
+        sys.exit(tr("Błąd: {0}: {1}").format(type(e).__name__, e))
 
 
 def backend(path):
@@ -670,13 +717,13 @@ def backend(path):
     except pkcs11.exceptions.GeneralError as e:
         if not logged_in:  # karta odrzuciła logowanie bez podania powodu
             result = {"error": "other", "text":
-                      "Karta odrzuciła logowanie, najpewniej błędny PIN.\n\n"
-                      "Nie próbuj wielokrotnie, bo karta się zablokuje."}
+                      tr("Karta odrzuciła logowanie, najpewniej błędny PIN.\n\n"
+                      "Nie próbuj wielokrotnie, bo karta się zablokuje.")}
         else:
-            result = {"error": "other", "text": f"Błąd karty: {type(e).__name__}"}
+            result = {"error": "other", "text": tr("Błąd karty: {0}").format(type(e).__name__)}
     except Exception as e:
         result = {"error": "other", "text":
-                  f"Czy czytnik z kartą jest włożony?\n\n{type(e).__name__}: {e}"}
+                  tr("Czy czytnik z kartą jest włożony?\n\n{0}: {1}").format(type(e).__name__, e)}
     print(json.dumps(result))
 
 

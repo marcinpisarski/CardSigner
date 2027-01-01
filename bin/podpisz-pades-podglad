@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 
-from PyQt6.QtCore import (QByteArray, QDateTime, QEvent, QPointF, QProcess,
+from PyQt6.QtCore import (QLibraryInfo, QTranslator, QByteArray, QDateTime, QEvent, QPointF, QProcess,
                           QProcessEnvironment, QRectF, QSize, Qt, QTimer, QUrl)
 from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QImage,
                          QKeySequence, QPainter, QPalette, QPen, QPixmap)
@@ -20,12 +20,63 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup,
                              QMenu, QCheckBox, QComboBox, QPlainTextEdit, QTabWidget,
                              QVBoxLayout, QWidget)
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 AUTHOR = "marcinpisarski"
 DPI = 110
 MAX_DPI = 330  # ostrość przy powiększeniu, bez zjadania pamięci
 MAX_ZOOM = 6.0
 STAMP_W, STAMP_H = 200, 60  # domyślny rozmiar w punktach PDF
+def ui_language():
+    """"pl" lub "en": z ustawień, a bez wyboru według języka systemu."""
+    chosen = os.environ.get("PODPISZ_PADES_LANG")
+    if not chosen:
+        try:
+            with open(os.path.expanduser("~/.config/podpisz-pades.json")) as f:
+                chosen = json.load(f).get("lang")
+        except (OSError, ValueError):
+            chosen = None
+    if chosen not in ("pl", "en"):
+        system = next((os.environ[v] for v in ("LC_ALL", "LC_MESSAGES", "LANG")
+                       if os.environ.get(v)), "")
+        chosen = "pl" if system.startswith("pl") else "en"
+    return chosen
+
+
+def load_catalogue():
+    if LANG == "pl":
+        return {}
+    try:
+        with open(os.path.expanduser("~/.local/share/podpisz-pades/en.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+LANG = ui_language()
+# podprocesy (z LC_ALL=C) mają mówić tym samym językiem
+os.environ["PODPISZ_PADES_LANG"] = LANG
+CATALOGUE = load_catalogue()
+
+
+def tr(text):
+    """Teksty źródłowe są polskie; brak tłumaczenia zostawia oryginał."""
+    return CATALOGUE.get(text, text)
+
+# wartości domyślne w obu językach: zapisana domyślna podąża za językiem programu
+DEFAULT_HEADERS = ("Podpisano kwalifikowanym\npodpisem elektronicznym",
+                   "Signed with a qualified\nelectronic signature")
+
+
+def saved_stamp(saved):
+    if saved.get("header") in DEFAULT_HEADERS:
+        saved = {k: v for k, v in saved.items() if k != "header"}
+    return saved
+
+
+def saved_suffix(saved):
+    return tr("_podpisany") if saved in (None, "_podpisany", "_signed") else saved
+
+
 CONFIG = os.path.expanduser("~/.config/podpisz-pades.json")
 SIGNER = os.path.expanduser("~/.local/bin/podpisz-pades-gui")
 DEFAULT_SERVER = "tempus1.gum.gov.pl"  # czas urzędowy (Główny Urząd Miar)
@@ -116,30 +167,30 @@ QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
 
 IMAGE = os.path.expanduser("~/.config/podpisz-pades-pieczatka.png")
 GRAPHICS = os.path.expanduser("~/.local/share/podpisz-pades/grafiki")
-LEVELS = (("b", "PAdES B-B", "B-B: sam podpis"),
-          ("t", "PAdES B-T", "B-T: ze znacznikiem czasu"),
-          ("lt", "PAdES B-LT", "B-LT: ze znacznikiem i danymi do walidacji po latach"))
+LEVELS = (("b", "PAdES B-B", tr("B-B: sam podpis")),
+          ("t", "PAdES B-T", tr("B-T: ze znacznikiem czasu")),
+          ("lt", "PAdES B-LT", tr("B-LT: ze znacznikiem i danymi do walidacji po latach")))
 # te same wartości domyślne i kolejność wierszy co w podpisz-pades-gui
-STAMP_DEFAULT = {"header": "Podpisano kwalifikowanym\npodpisem elektronicznym",
+STAMP_DEFAULT = {"header": tr("Podpisano kwalifikowanym\npodpisem elektronicznym"),
                  "name": True, "date": True, "issuer": False, "serial": False,
                  "extra": "", "reason": "", "location": "", "border": True,
                  "image": False, "image_pos": "left"}
-NO_CERT = {"name": "[imię i nazwisko]", "issuer": "[wystawca]", "serial": "[numer]"}
+NO_CERT = {"name": tr("[imię i nazwisko]"), "issuer": tr("[wystawca]"), "serial": tr("[numer]")}
 
 
 def wrap_serial(number):
     half = (len(number) + 1) // 2
-    return "\n".join(l for l in ("Nr certyfikatu:", number[:half], number[half:]) if l)
+    return "\n".join(l for l in (tr("Nr certyfikatu:"), number[:half], number[half:]) if l)
 
 
 def stamp_lines(cfg, cert, when):
     lines = [cfg["header"].strip(), cert["name"] if cfg["name"] else "",
              cfg["extra"].strip(),
-             "Wystawca: " + cert["issuer"] if cfg["issuer"] else "",
+             tr("Wystawca: ") + cert["issuer"] if cfg["issuer"] else "",
              wrap_serial(cert.get("serial", "")) if cfg["serial"] else "",
-             "Powód: " + cfg["reason"].strip() if cfg["reason"].strip() else "",
-             "Miejsce: " + cfg["location"].strip() if cfg["location"].strip() else "",
-             "Data: " + when.toString("dd.MM.yyyy HH:mm") if cfg["date"] else ""]
+             tr("Powód: ") + cfg["reason"].strip() if cfg["reason"].strip() else "",
+             tr("Miejsce: ") + cfg["location"].strip() if cfg["location"].strip() else "",
+             tr("Data: ") + when.toString("dd.MM.yyyy HH:mm") if cfg["date"] else ""]
     text = "\n".join(l for l in lines if l)
     return text or ("" if cfg["image"] else cert["name"])
 
@@ -313,7 +364,7 @@ class Page(QWidget):
         self.setMouseTracking(True)
 
     def load_stamp(self):
-        self.cfg = {**STAMP_DEFAULT, **load_config().get("stamp", {})}
+        self.cfg = {**STAMP_DEFAULT, **saved_stamp(load_config().get("stamp", {}))}
         self.picture = QImage(IMAGE)
         self.update()
 
@@ -553,11 +604,11 @@ class Stage(QWidget):
         self.preview, self.zoombar = preview, zoombar
         preview.setParent(self)
         zoombar.setParent(self)
-        self.hint = QLabel("Przeciągnij pieczątkę lub kliknij w nowym miejscu", self)
+        self.hint = QLabel(tr("Przeciągnij pieczątkę lub kliknij w nowym miejscu"), self)
         self.hint.setStyleSheet(f"background:{INK}; color:white; border-radius:12px;"
                                 "padding:4px 14px; font-size:12px;")
         self.progress = QProgressBar(self, minimum=0, maximum=0, textVisible=False)
-        self.open = button("Otwórz plik PDF", "open", "primary", color="white")
+        self.open = button(tr("Otwórz plik PDF"), "open", "primary", color="white")
         self.open.setParent(self)
         for w in (self.hint, self.progress):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -611,7 +662,7 @@ class CardProbe:
         try:
             result = json.loads(output.strip().splitlines()[-1])
         except (ValueError, IndexError):
-            result = {"error": "Brak odpowiedzi modułu karty."}
+            result = {"error": tr("Brak odpowiedzi modułu karty.")}
         if result != self.last:
             self.last = result
             self.changed(result)
@@ -654,12 +705,12 @@ def certificate_labels(certs):
     issuers = len({c["issuer"] for c in certs}) > 1
     labels = []
     for c in certs:
-        parts = [f"{'Wygasł' if c['expired'] else 'Ważny do'} {c['to']}"]
+        parts = [f"{tr('Wygasł') if c['expired'] else tr('Ważny do')} {c['to']}"]
         if names:
             parts.append(c["name"])
         if not c.get("qualified", True):
-            parts.append("niekwalifikowany")
-        parts.append(f"nr …{c.get('serial', '')[-6:]}")
+            parts.append(tr("niekwalifikowany"))
+        parts.append(tr("nr …{0}").format(c.get('serial', '')[-6:]))
         if issuers:
             parts.append(c["issuer"])
         labels.append(" · ".join(parts))
@@ -669,22 +720,22 @@ def certificate_labels(certs):
 def card_summary(result, wanted=None, explicit=False):
     """(stan, tytuł, opis, certyfikat) do paska stanu karty."""
     if "error" in result:
-        return "bad", "Nie można sprawdzić czytnika", result["error"], None
+        return "bad", tr("Nie można sprawdzić czytnika"), result["error"], None
     readers = result["readers"]
     if not readers:
-        return "bad", "Czytnik nie jest podłączony", "Włóż czytnik z kartą.", None
+        return "bad", tr("Czytnik nie jest podłączony"), tr("Włóż czytnik z kartą."), None
     c = pick_certificate(result, wanted, explicit)
     if c is not None:
         if c["expired"]:
-            return "bad", "Certyfikat wygasł", f"{c['name']} · {c['to']}", c
-        return "ok", "Karta gotowa", f"{c['name']} · ważny do {c['to']}", c
+            return "bad", tr("Certyfikat wygasł"), f"{c['name']} · {c['to']}", c
+        return "ok", tr("Karta gotowa"), tr("{0} · ważny do {1}").format(c['name'], c['to']), c
     if usable_certificates(result):
-        return "warn", "Wybierz certyfikat", "Jest ich kilka.", None
+        return "warn", tr("Wybierz certyfikat"), tr("Jest ich kilka."), None
     if any(r.get("error") for r in readers):
-        return "warn", "Nie można odczytać karty", "Wyjmij ją i włóż ponownie.", None
+        return "warn", tr("Nie można odczytać karty"), tr("Wyjmij ją i włóż ponownie."), None
     if any(r["token"] for r in readers):
-        return "warn", "Brak certyfikatu do podpisu", "Na karcie jest inny certyfikat.", None
-    return "warn", "Brak karty w czytniku", readers[0]["name"], None
+        return "warn", tr("Brak certyfikatu do podpisu"), tr("Na karcie jest inny certyfikat."), None
+    return "warn", tr("Brak karty w czytniku"), readers[0]["name"], None
 
 
 TONES = {"ok": ("#ECFDF5", "#A7F3D0", "#065F46", "check"),
@@ -707,7 +758,7 @@ class CardStatus(QFrame):
         texts.addWidget(self.sub)
         layout.addWidget(self.icon)
         layout.addLayout(texts, 1)
-        self.show_state("wait", "Sprawdzam czytnik…", "")
+        self.show_state("wait", tr("Sprawdzam czytnik…"), "")
 
     def show_state(self, tone, title, sub):
         back, edge, ink, icon = TONES[tone]
@@ -763,7 +814,7 @@ class StampSample(QWidget):
         super().__init__()
         self.editor = editor
         self.setFixedSize(400, 120)  # proporcje domyślnej pieczątki 200 × 60
-        self.setAccessibleName("Podgląd pieczątki")
+        self.setAccessibleName(tr("Podgląd pieczątki"))
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -788,26 +839,26 @@ class StampEditor(QWidget):
         self.header = QPlainTextEdit(cfg["header"])
         self.header.setFixedHeight(64)
         self.header.setTabChangesFocus(True)
-        field(layout, "Nagłówek (można zostawić pusty)", self.header)
+        field(layout, tr("Nagłówek (można zostawić pusty)"), self.header)
         checks = QHBoxLayout()
         self.checks = {}
-        for key, text in (("name", "Imię i nazwisko"), ("date", "Data i godzina"),
-                          ("issuer", "Wystawca"), ("serial", "Numer certyfikatu"),
-                          ("border", "Ramka")):
+        for key, text in (("name", tr("Imię i nazwisko")), ("date", tr("Data i godzina")),
+                          ("issuer", tr("Wystawca")), ("serial", tr("Numer certyfikatu")),
+                          ("border", tr("Ramka"))):
             self.checks[key] = QCheckBox(text, checked=cfg[key])
             checks.addWidget(self.checks[key])
         checks.addStretch()
         layout.addLayout(checks)
         self.texts = {}
-        for key, text in (("extra", "Dodatkowy tekst, np. stanowisko lub firma"),
-                          ("reason", "Powód podpisu"), ("location", "Miejsce")):
+        for key, text in (("extra", tr("Dodatkowy tekst, np. stanowisko lub firma")),
+                          ("reason", tr("Powód podpisu")), ("location", tr("Miejsce"))):
             self.texts[key] = QLineEdit(cfg[key])
             field(layout, text, self.texts[key])
 
         row = QHBoxLayout()
-        choose = button("Wybierz grafikę…", "open")
+        choose = button(tr("Wybierz grafikę…"), "open")
         choose.clicked.connect(self.choose_image)
-        ready = button("Gotowe grafiki")
+        ready = button(tr("Gotowe grafiki"))
         menu = QMenu(ready)
         for name in sorted(os.listdir(GRAPHICS) if os.path.isdir(GRAPHICS) else ()):
             path = os.path.join(GRAPHICS, name)
@@ -816,12 +867,12 @@ class StampEditor(QWidget):
                            lambda path=path: self.set_image(path))
         ready.setMenu(menu)
         ready.setEnabled(not menu.isEmpty())
-        self.remove = button("Usuń grafikę")
+        self.remove = button(tr("Usuń grafikę"))
         self.remove.clicked.connect(self.remove_image)
         self.position = QComboBox()
-        self.position.setAccessibleName("Położenie grafiki")
-        for key, text in (("left", "Z lewej strony"), ("right", "Z prawej strony"),
-                          ("background", "W tle (jasna)")):
+        self.position.setAccessibleName(tr("Położenie grafiki"))
+        for key, text in (("left", tr("Z lewej strony")), ("right", tr("Z prawej strony")),
+                          ("background", tr("W tle (jasna)"))):
             self.position.addItem(text, key)
         self.position.setCurrentIndex(max(self.position.findData(cfg["image_pos"]), 0))
         row.addWidget(ready)
@@ -830,8 +881,8 @@ class StampEditor(QWidget):
         row.addWidget(self.position)
         row.addStretch()
         layout.addLayout(row)
-        layout.addWidget(label("Podgląd (w gotowym pliku krój i rozmiar mogą się "
-                               "nieznacznie różnić)", "muted"))
+        layout.addWidget(label(tr("Podgląd (w gotowym pliku krój i rozmiar mogą się "
+                               "nieznacznie różnić)"), "muted"))
         self.sample = StampSample(self)
         layout.addWidget(self.sample, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
@@ -849,15 +900,15 @@ class StampEditor(QWidget):
 
     def choose_image(self):
         name, _ = QFileDialog.getOpenFileName(
-            self, "Grafika do pieczątki", os.path.expanduser("~"),
-            "Obrazy (*.png *.jpg *.jpeg *.bmp *.webp *.svg)")
+            self, tr("Grafika do pieczątki"), os.path.expanduser("~"),
+            tr("Obrazy (*.png *.jpg *.jpeg *.bmp *.webp *.svg)"))
         if name:
             self.set_image(name)
 
     def set_image(self, name):
         image = QImage(name)
         if image.isNull():
-            QMessageBox.critical(self, "Grafika", "Nie można odczytać tego obrazu.")
+            QMessageBox.critical(self, tr("Grafika"), tr("Nie można odczytać tego obrazu."))
             return
         if max(image.width(), image.height()) > 800:
             image = image.scaled(800, 800, Qt.AspectRatioMode.KeepAspectRatio,
@@ -887,45 +938,52 @@ class Settings(QDialog):
     def __init__(self, parent, ntp, server, suffix, stamp, cert):
         super().__init__(parent)
         self.selected = cert_key(cert) if cert.get("token") else None
-        self.setWindowTitle("Ustawienia")
-        body, buttons = dialog_shell(self, "Ustawienia")
+        self.setWindowTitle(tr("Ustawienia"))
+        body, buttons = dialog_shell(self, tr("Ustawienia"))
 
-        general, box = card_frame("Podpis")
-        self.ntp = Toggle("Czas podpisu z serwera",
-                          "przydatne, gdy zegar komputera się resetuje")
+        general, box = card_frame(tr("Podpis"))
+        self.ntp = Toggle(tr("Czas podpisu z serwera"),
+                          tr("przydatne, gdy zegar komputera się resetuje"))
         self.ntp.setChecked(ntp)
         self.server = QLineEdit(server)
         self.suffix = QLineEdit(suffix)
         box.addWidget(self.ntp)
-        field(box, "Serwer czasu (NTP)", self.server)
-        field(box, "Domyślny dopisek do nazwy", self.suffix)
+        field(box, tr("Serwer czasu (NTP)"), self.server)
+        field(box, tr("Domyślny dopisek do nazwy"), self.suffix)
         cfg = load_config()
-        self.clean = Toggle("Domyślnie usuwaj właściwości pliku",
-                            "autor, tytuł, daty; nie dotyczy plików już podpisanych")
+        self.clean = Toggle(tr("Domyślnie usuwaj właściwości pliku"),
+                            tr("autor, tytuł, daty; nie dotyczy plików już podpisanych"))
         self.clean.setChecked(cfg.get("clean", False))
         box.addWidget(self.clean)
         self.level = QComboBox()
         for key, _, text in LEVELS:
             self.level.addItem(text, key)
         self.level.setCurrentIndex(max(self.level.findData(cfg.get("level", "b")), 0))
-        field(box, "Poziom podpisu", self.level)
+        field(box, tr("Poziom podpisu"), self.level)
         self.tsa = QLineEdit(cfg.get("tsa", ""))
-        self.tsa.setPlaceholderText("adres od dostawcy usługi (dla B-T i B-LT)")
-        field(box, "Serwer znacznika czasu (TSA)", self.tsa)
+        self.tsa.setPlaceholderText(tr("adres od dostawcy usługi (dla B-T i B-LT)"))
+        field(box, tr("Serwer znacznika czasu (TSA)"), self.tsa)
         box.addStretch()
         general.setFrameShape(QFrame.Shape.NoFrame)
         general.setProperty("role", "")
+        self.language = QComboBox()
+        for key, text in (("auto", tr("Automatycznie (jak system)")),
+                          ("pl", "Polski"), ("en", "English")):
+            self.language.addItem(text, key)
+        self.language.setCurrentIndex(
+            max(self.language.findData(cfg.get("lang", "auto")), 0))
+        field(box, "Język / Language", self.language)
         tabs = QTabWidget()
-        tabs.addTab(general, "Podpis")
+        tabs.addTab(general, tr("Podpis"))
         self.stamp = StampEditor(stamp, cert)
-        tabs.addTab(self.stamp, "Pieczątka")
+        tabs.addTab(self.stamp, tr("Pieczątka"))
         self.tabs = tabs
         body.addWidget(tabs, 1)
 
-        cards, box = card_frame("Czytnik i certyfikaty")
+        cards, box = card_frame(tr("Czytnik i certyfikaty"))
         top = QHBoxLayout()
-        self.reader = label("Sprawdzam czytnik…", wrap=True)
-        self.refresh = button("Odśwież")
+        self.reader = label(tr("Sprawdzam czytnik…"), wrap=True)
+        self.refresh = button(tr("Odśwież"))
         top.addWidget(self.reader, 1)
         top.addWidget(self.refresh)
         box.addLayout(top)
@@ -938,10 +996,10 @@ class Settings(QDialog):
         scroll.setMinimumHeight(90)
         box.addWidget(scroll, 1)
         cards.setProperty("role", "")
-        tabs.addTab(cards, "Czytnik i certyfikaty")
+        tabs.addTab(cards, tr("Czytnik i certyfikaty"))
 
-        cancel = button("Anuluj")
-        save = button("Zapisz", kind="primary")
+        cancel = button(tr("Anuluj"))
+        save = button(tr("Zapisz"), kind="primary")
         save.setMinimumWidth(120)
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self.accept)
@@ -959,25 +1017,23 @@ class Settings(QDialog):
             widget.hide()
             widget.deleteLater()
         if "error" in result:
-            self.reader.setText(f"<span style='color:#B91C1C'>●</span> Nie można "
-                                f"sprawdzić czytnika: {html.escape(result['error'])}")
+            self.reader.setText(tr("<span style='color:#B91C1C'>●</span> Nie można sprawdzić czytnika: {0}").format(html.escape(result['error'])))
             return
         lines = []
         for r in result["readers"]:
             if r.get("error"):
-                state, dot = f"nie można odczytać karty ({r['error']})", "#D97706"
+                state, dot = tr("nie można odczytać karty ({0})").format(r['error']), "#D97706"
             elif r["token"] is None:
-                state, dot = "brak karty", "#D97706"
+                state, dot = tr("brak karty"), "#D97706"
             else:
-                state, dot = "karta włożona", "#059669"
-            lines.append(f"<span style='color:{dot}'>●</span> <b>Czytnik podłączony</b>"
-                         f" · {html.escape(r['name'])} · {html.escape(state)}")
+                state, dot = tr("karta włożona"), "#059669"
+            lines.append(tr("<span style='color:{0}'>●</span> <b>Czytnik podłączony</b> · {1} · {2}").format(dot, html.escape(r['name']), html.escape(state)))
             for c in r["certs"]:
                 chosen = (r["token"], c.get("id")) == self.selected
                 self.certs.addWidget(self.cert_card({**c, "active": chosen}))
         self.reader.setText("<br>".join(lines) or
-                            "<span style='color:#B91C1C'>●</span> <b>Czytnik nie jest "
-                            "podłączony</b>")
+                            tr("<span style='color:#B91C1C'>●</span> <b>Czytnik nie jest "
+                            "podłączony</b>"))
 
     def cert_card(self, c):
         card = frame(role="cert-active" if c["active"] else "cert")
@@ -991,13 +1047,13 @@ class Settings(QDialog):
         name = label(c["name"])
         name.setTextFormat(Qt.TextFormat.PlainText)
         name.setStyleSheet("font-weight:700;")
-        details = label(f"{c['issuer']} · ważny {c['from']} – {c['to']}", "muted", True)
+        details = label(tr("{0} · ważny {1} – {2}").format(c['issuer'], c['from'], c['to']), "muted", True)
         details.setTextFormat(Qt.TextFormat.PlainText)
         texts.addWidget(name)
         texts.addWidget(details)
         row.addLayout(texts, 1)
-        for text, back, ink in ((("Wygasł", "#FEE2E2", "#991B1B"),) if c["expired"] else ()) + (
-                (("Wybrany do podpisu", "#CCFBF1", "#115E59"),) if c["active"] else ()):
+        for text, back, ink in (((tr("Wygasł"), "#FEE2E2", "#991B1B"),) if c["expired"] else ()) + (
+                ((tr("Wybrany do podpisu"), "#CCFBF1", "#115E59"),) if c["active"] else ()):
             chip = QLabel(text)
             chip.setStyleSheet(f"background:{back}; color:{ink}; border-radius:10px;"
                                "padding:3px 10px; font-size:12px; font-weight:700;")
@@ -1021,7 +1077,7 @@ def read_card():
         output = bytes(process.readAllStandardOutput()).decode(errors="replace")
         return json.loads(output.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return {"error": "Brak odpowiedzi modułu karty."}
+        return {"error": tr("Brak odpowiedzi modułu karty.")}
     finally:
         QApplication.restoreOverrideCursor()
 
@@ -1030,15 +1086,15 @@ class NoCardDialog(QDialog):
     """Czeka na czytnik z kartą; zamyka się sama, gdy certyfikat się pojawi."""
     def __init__(self, parent, result):
         super().__init__(parent)
-        self.setWindowTitle("Brak certyfikatu")
-        body, buttons = dialog_shell(self, "Nie można jeszcze podpisać")
+        self.setWindowTitle(tr("Brak certyfikatu"))
+        body, buttons = dialog_shell(self, tr("Nie można jeszcze podpisać"))
         self.card = CardStatus()
         body.addWidget(self.card)
-        body.addWidget(label("Podłącz czytnik z kartą. Program wykryje go sam "
-                             "i przejdzie do wpisania PIN-u.", wrap=True))
+        body.addWidget(label(tr("Podłącz czytnik z kartą. Program wykryje go sam "
+                             "i przejdzie do wpisania PIN-u."), wrap=True))
         body.addStretch()
-        cancel = button("Anuluj")
-        again = button("Sprawdź ponownie", kind="primary")
+        cancel = button(tr("Anuluj"))
+        again = button(tr("Sprawdź ponownie"), kind="primary")
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
         buttons.addWidget(again)
@@ -1069,19 +1125,19 @@ def secret_field(body, text):
 class PasswordDialog(QDialog):
     def __init__(self, parent, name, wrong):
         super().__init__(parent)
-        self.setWindowTitle("Hasło do pliku")
-        body, buttons = dialog_shell(self, "Plik jest zabezpieczony hasłem")
+        self.setWindowTitle(tr("Hasło do pliku"))
+        body, buttons = dialog_shell(self, tr("Plik jest zabezpieczony hasłem"))
         info = label(name, "muted", True)
         info.setTextFormat(Qt.TextFormat.PlainText)
         body.addWidget(info)
-        self.password = secret_field(body, "Hasło do pliku PDF (to nie jest PIN karty)")
+        self.password = secret_field(body, tr("Hasło do pliku PDF (to nie jest PIN karty)"))
         if wrong:
-            message = label("Błędne hasło. Spróbuj ponownie.")
+            message = label(tr("Błędne hasło. Spróbuj ponownie."))
             message.setStyleSheet("background:#FEF2F2; color:#991B1B; border-radius:10px;"
                                   "padding:10px 12px;")
             body.addWidget(message)
-        cancel = button("Anuluj")
-        ok = button("Otwórz", kind="primary")
+        cancel = button(tr("Anuluj"))
+        ok = button(tr("Otwórz"), kind="primary")
         ok.setDefault(True)
         cancel.clicked.connect(self.reject)
         ok.clicked.connect(self.accept)
@@ -1100,16 +1156,16 @@ class PasswordDialog(QDialog):
 class PinDialog(QDialog):
     def __init__(self, parent, error=None, cert=None):
         super().__init__(parent)
-        self.setWindowTitle("PIN do karty")
-        body, buttons = dialog_shell(self, "Podaj PIN do karty")
+        self.setWindowTitle(tr("PIN do karty"))
+        body, buttons = dialog_shell(self, tr("Podaj PIN do karty"))
         if cert:  # od razu widać, którego certyfikatu i karty dotyczy PIN
             box = frame(role="cert-active")
             rows = QVBoxLayout(box)
             rows.setContentsMargins(12, 10, 12, 10)
             rows.setSpacing(0)
             for text, role in ((cert["name"], "title"),
-                               (f"{cert['issuer']} · ważny do {cert['to']}", "muted"),
-                               (f"Karta: {cert['token']}", "muted")):
+                               (tr("{0} · ważny do {1}").format(cert['issuer'], cert['to']), "muted"),
+                               (tr("Karta: {0}").format(cert['token']), "muted")):
                 row = label(text, role, True)
                 row.setTextFormat(Qt.TextFormat.PlainText)
                 rows.addWidget(row)
@@ -1120,14 +1176,13 @@ class PinDialog(QDialog):
         if error:
             self.pin.setStyleSheet("font-size:22px; min-height:46px;"
                                    "border:2px solid #B91C1C; border-radius:10px;")
-            message = label(f"<b>Błędny PIN. Nic nie zostało podpisane.</b><br>"
-                            f"{html.escape(error)}", wrap=True)
+            message = label(tr("<b>Błędny PIN. Nic nie zostało podpisane.</b><br>{0}").format(html.escape(error)), wrap=True)
             message.setStyleSheet("background:#FEF2F2; color:#991B1B; border-radius:10px;"
                                   "padding:10px 12px;")
             body.addWidget(message)
         body.addStretch()
-        cancel = button("Anuluj")
-        sign = button("Podpisz", kind="primary")
+        cancel = button(tr("Anuluj"))
+        sign = button(tr("Podpisz"), kind="primary")
         sign.setMinimumWidth(120)
         sign.setDefault(True)  # Enter zatwierdza wpisany PIN
         sign.setEnabled(False)
@@ -1202,8 +1257,8 @@ class Picker(QDialog):
         if self.paths:
             self.load_file()
         else:
-            self.setWindowTitle("Podpisz kwalifikowanie (PAdES)")
-            self.view.clear("Nie wybrano pliku")
+            self.setWindowTitle(tr("Podpisz kwalifikowanie (PAdES)"))
+            self.view.clear(tr("Nie wybrano pliku"))
             self.update_state()
 
     # --- budowa okna ---
@@ -1212,7 +1267,7 @@ class Picker(QDialog):
         row = QHBoxLayout(bar)
         row.setContentsMargins(16, 8, 16, 8)
         row.setSpacing(10)
-        self.open_button = button("Otwórz", "open")
+        self.open_button = button(tr("Otwórz"), "open")
         self.open_button.clicked.connect(self.open_files)
         row.addWidget(self.open_button)
         names = QVBoxLayout()
@@ -1223,18 +1278,18 @@ class Picker(QDialog):
             w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             names.addWidget(w)
         row.addLayout(names, 1)
-        self.prev = button(icon="left", tip="Poprzednia strona")
-        self.nxt = button(icon="right", tip="Następna strona")
+        self.prev = button(icon="left", tip=tr("Poprzednia strona"))
+        self.nxt = button(icon="right", tip=tr("Następna strona"))
         self.pages = QSpinBox(minimum=1, maximum=1)
         self.pages.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.pages.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pages.setFixedWidth(52)
-        self.pages.setAccessibleName("Numer strony")
-        self.total = label("z ?")
+        self.pages.setAccessibleName(tr("Numer strony"))
+        self.total = label(tr("z {0}").format("?"))
         self.prev.clicked.connect(self.pages.stepDown)
         self.nxt.clicked.connect(self.pages.stepUp)
         self.pages.valueChanged.connect(self.show_page)
-        for w in (self.prev, label("Strona"), self.pages, self.total, self.nxt):
+        for w in (self.prev, label(tr("Strona")), self.pages, self.total, self.nxt):
             row.addWidget(w)
         return bar
 
@@ -1243,16 +1298,16 @@ class Picker(QDialog):
         row = QHBoxLayout(bar)
         row.setContentsMargins(6, 2, 6, 2)
         row.setSpacing(4)
-        minus = button(icon="minus", kind="ghost", tip="Pomniejsz")
-        plus = button(icon="plus", kind="ghost", tip="Powiększ")
-        fit = button(icon="fit", kind="ghost", tip="Cała strona")
-        hand = button(icon="hand", kind="ghost", tip="Przesuwanie stroną")
+        minus = button(icon="minus", kind="ghost", tip=tr("Pomniejsz"))
+        plus = button(icon="plus", kind="ghost", tip=tr("Powiększ"))
+        fit = button(icon="fit", kind="ghost", tip=tr("Cała strona"))
+        hand = button(icon="hand", kind="ghost", tip=tr("Przesuwanie stroną"))
         hand.setCheckable(True)
         hand.toggled.connect(self.view.set_hand)
         self.slider = QSlider(Qt.Orientation.Horizontal, minimum=100,
                               maximum=round(MAX_ZOOM * 100))
         self.slider.setFixedWidth(120)
-        self.slider.setAccessibleName("Powiększenie")
+        self.slider.setAccessibleName(tr("Powiększenie"))
         self.slider.valueChanged.connect(lambda v: self.preview.set_zoom(v / 100))
         minus.clicked.connect(lambda: self.preview.set_zoom(self.preview.zoom / 1.25))
         plus.clicked.connect(lambda: self.preview.set_zoom(self.preview.zoom * 1.25))
@@ -1290,7 +1345,7 @@ class Picker(QDialog):
         self.card = CardStatus()
         body.addWidget(self.card)
         self.chooser = QComboBox()
-        self.chooser.setAccessibleName("Certyfikat do podpisu")
+        self.chooser.setAccessibleName(tr("Certyfikat do podpisu"))
         self.chooser.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.chooser.setMinimumContentsLength(20)
@@ -1299,20 +1354,20 @@ class Picker(QDialog):
         self.chooser.hide()
 
         body.addSpacing(6)
-        body.addWidget(label("PIECZĄTKA", "section"))
-        self.stamp = Toggle("Widoczna na stronie")
+        body.addWidget(label(tr("PIECZĄTKA"), "section"))
+        self.stamp = Toggle(tr("Widoczna na stronie"))
         self.stamp.setChecked(True)
         self.stamp.toggled.connect(self.stamp_changed)
         body.addWidget(self.stamp)
 
         body.addSpacing(6)
-        body.addWidget(label("DATA I CZAS PODPISU", "section"))
+        body.addWidget(label(tr("DATA I CZAS PODPISU"), "section"))
         segments = frame("segbar")
         row = QHBoxLayout(segments)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(4)
         self.time = QButtonGroup(self)
-        for number, text in enumerate(("Komputer", "Serwer", "Własna")):
+        for number, text in enumerate((tr("Komputer"), tr("Serwer"), tr("Własna"))):
             segment = button(text, kind="seg")
             segment.setCheckable(True)
             self.time.addButton(segment, number)
@@ -1322,7 +1377,7 @@ class Picker(QDialog):
         body.addWidget(segments)
         self.date = QDateTimeEdit(QDateTime.currentDateTime(), calendarPopup=True)
         self.date.setDisplayFormat("dd.MM.yyyy HH:mm")
-        self.date.setAccessibleName("Własna data podpisu")
+        self.date.setAccessibleName(tr("Własna data podpisu"))
         self.date.dateTimeChanged.connect(lambda _: self.view.update())
         body.addWidget(self.date)
         self.time_note = label("", "muted", True)
@@ -1330,20 +1385,20 @@ class Picker(QDialog):
         self.time.idToggled.connect(lambda _, on: on and self.time_changed())
 
         body.addSpacing(6)
-        body.addWidget(label("ZAPIS PLIKU", "section"))
-        self.suffix = QLineEdit(cfg.get("suffix", "_podpisany"))
-        field(body, "Dopisek do nazwy", self.suffix)
+        body.addWidget(label(tr("ZAPIS PLIKU"), "section"))
+        self.suffix = QLineEdit(saved_suffix(cfg.get("suffix")))
+        field(body, tr("Dopisek do nazwy"), self.suffix)
         self.result_name = label("", "muted", True)
         self.result_name.setTextFormat(Qt.TextFormat.PlainText)
         body.addWidget(self.result_name)
         self.suffix.textChanged.connect(lambda _: self.name_changed())
-        self.clean = Toggle("Usuń właściwości pliku", "autor, tytuł, daty, program")
+        self.clean = Toggle(tr("Usuń właściwości pliku"), tr("autor, tytuł, daty, program"))
         body.addWidget(self.clean)
         body.addStretch()
 
         self.status = label("", "muted", True)
         self.progress = QProgressBar(minimum=0, maximum=0, textVisible=False)
-        self.ok = button("Podpisz dokument", "pen", "primary", color="white", size=20)
+        self.ok = button(tr("Podpisz dokument"), "pen", "primary", color="white", size=20)
         self.ok.clicked.connect(self.choose)
         self.note = note = label("", "muted", True)
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1361,7 +1416,7 @@ class Picker(QDialog):
         mark.setStyleSheet("background:#D1FAE5; border-radius:36px;")
         mark.setPixmap(pixmap("check", "#065F46", 40))
         body.addWidget(mark, alignment=Qt.AlignmentFlag.AlignHCenter)
-        head = label("Dokument podpisany", "big")
+        head = label(tr("Dokument podpisany"), "big")
         head.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.addWidget(head)
         self.saved = label("", wrap=True)
@@ -1369,14 +1424,14 @@ class Picker(QDialog):
         self.saved.setTextFormat(Qt.TextFormat.PlainText)
         body.addWidget(self.saved)
         body.addSpacing(10)
-        folder = button("Pokaż w folderze", "open")
+        folder = button(tr("Pokaż w folderze"), "open")
         folder.clicked.connect(self.open_folder)
         body.addWidget(folder)
         body.addStretch()
-        self.following = button("Następny plik", "right", "primary", color="white")
+        self.following = button(tr("Następny plik"), "right", "primary", color="white")
         self.following.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.following.clicked.connect(self.next_file)
-        close = button("Zamknij", kind="ghost")
+        close = button(tr("Zamknij"), kind="ghost")
         close.clicked.connect(self.reject)
         bottom.addWidget(self.following)
         bottom.addWidget(close)
@@ -1392,19 +1447,19 @@ class Picker(QDialog):
             action.triggered.connect(lambda _=False: call())
             return action
 
-        files = menu.addMenu("&Pliki")
-        self.open_action = item(files, "Otwórz…", self.open_files, "Ctrl+O")
-        self.next_action = item(files, "Następny plik", self.next_file)
+        files = menu.addMenu(tr("&Pliki"))
+        self.open_action = item(files, tr("Otwórz…"), self.open_files, "Ctrl+O")
+        self.next_action = item(files, tr("Następny plik"), self.next_file)
         files.addSeparator()
-        self.sign_action = item(files, "Podpisz dokument", self.choose)
-        self.folder_action = item(files, "Pokaż folder z podpisanym plikiem",
+        self.sign_action = item(files, tr("Podpisz dokument"), self.choose)
+        self.folder_action = item(files, tr("Pokaż folder z podpisanym plikiem"),
                                   self.open_folder)
         files.addSeparator()
-        item(files, "Zamknij", self.reject, "Ctrl+Q")
-        self.settings_action = item(menu, "&Ustawienia", self.show_settings, "Ctrl+,")
-        help_menu = menu.addMenu("P&omoc")
-        item(help_menu, "Jak podpisać plik", self.show_help, "F1")
-        item(help_menu, "O programie", self.show_about)
+        item(files, tr("Zamknij"), self.reject, "Ctrl+Q")
+        self.settings_action = item(menu, tr("&Ustawienia"), self.show_settings, "Ctrl+,")
+        help_menu = menu.addMenu(tr("P&omoc"))
+        item(help_menu, tr("Jak podpisać plik"), self.show_help, "F1")
+        item(help_menu, tr("O programie"), self.show_about)
         return menu
 
     # --- opcje ---
@@ -1419,14 +1474,14 @@ class Picker(QDialog):
         source = self.time_source()
         self.date.setVisible(source == 2)
         self.time_note.setText((
-            "Według zegara tego komputera.",
-            f"Czas pobierany z {self.server} w chwili podpisu.",
-            "Data wpisana ręcznie, tylko dla tego uruchomienia.")[source])
+            tr("Według zegara tego komputera."),
+            tr("Czas pobierany z {0} w chwili podpisu.").format(self.server),
+            tr("Data wpisana ręcznie, tylko dla tego uruchomienia."))[source])
         level = load_config().get("level", "b")
         text = f"{dict((k, n) for k, n, _ in LEVELS).get(level, 'PAdES B-B')} · "
-        text += "w następnym kroku podasz PIN"
+        text += tr("w następnym kroku podasz PIN")
         if level != "b" and source == 2:
-            text += ". Znacznik czasu pokaże faktyczną chwilę podpisu."
+            text += tr(". Znacznik czasu pokaże faktyczną chwilę podpisu.")
         if hasattr(self, "note"):
             self.note.setText(text)
         self.view.update()
@@ -1456,8 +1511,7 @@ class Picker(QDialog):
             self.chooser.addItem(text, cert_key(c))
             index = self.chooser.count() - 1
             self.chooser.setItemData(
-                index, f"{c['name']}\n{c['issuer']}\nważny {c.get('from', '?')} – "
-                f"{c['to']}\nnumer {c.get('serial', '?')}\n{c['token']}",
+                index, tr("{0}\n{1}\nważny {2} – {3}\nnumer {4}\n{5}").format(c['name'], c['issuer'], c.get('from', '?'), c['to'], c.get('serial', '?'), c['token']),
                 Qt.ItemDataRole.ToolTipRole)
             if c["expired"]:
                 self.chooser.setItemData(index, QColor("#6B7280"),
@@ -1466,7 +1520,7 @@ class Picker(QDialog):
             self.chooser.view().sizeHintForColumn(0) + 24)
         keys = [cert_key(c) for c in certs]
         self.chooser.setCurrentIndex(keys.index(cert_key(cert)) if cert else -1)
-        self.chooser.setPlaceholderText("Wybierz certyfikat…")
+        self.chooser.setPlaceholderText(tr("Wybierz certyfikat…"))
         self.chooser.setVisible(len(certs) > 1 or bool(certs) and cert is None)
         self.view.update()
 
@@ -1484,9 +1538,9 @@ class Picker(QDialog):
             return
         if password is None:
             self.locked_file = True
-            self.view.clear("Plik jest zabezpieczony hasłem.")
-            self.clean.set_sub("najpierw otwórz plik hasłem")
-            self.meta.setText("chroniony hasłem")
+            self.view.clear(tr("Plik jest zabezpieczony hasłem."))
+            self.clean.set_sub(tr("najpierw otwórz plik hasłem"))
+            self.meta.setText(tr("chroniony hasłem"))
             self.update_state()
             return
         self.locked_file = False
@@ -1513,11 +1567,11 @@ class Picker(QDialog):
             self.password = None
             QTimer.singleShot(0, lambda: self.ask_password(True))
         elif "error" in result:
-            self.view.clear("Nie można otworzyć tego pliku: " + result["error"])
+            self.view.clear(tr("Nie można otworzyć tego pliku: ") + result["error"])
         else:
             self.shown, self.signed = copy, result["signed"]
-            self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
-                               else "autor, tytuł, daty, program")
+            self.clean.set_sub(tr("niedostępne: plik ma już podpisy") if self.signed
+                               else tr("autor, tytuł, daty, program"))
             self.apply_clean_default()
             self.show_meta()
             self.loading()
@@ -1528,8 +1582,8 @@ class Picker(QDialog):
         if self.process is not None:
             return
         start = os.path.dirname(self.path) if self.path else os.path.expanduser("~")
-        names, _ = QFileDialog.getOpenFileNames(self, "Pliki do podpisania", start,
-                                                "Dokumenty PDF (*.pdf *.PDF)")
+        names, _ = QFileDialog.getOpenFileNames(self, tr("Pliki do podpisania"), start,
+                                                tr("Dokumenty PDF (*.pdf *.PDF)"))
         if names:
             self.paths, self.index = names, 0
             self.load_file()
@@ -1540,7 +1594,7 @@ class Picker(QDialog):
 
     def show_settings(self):
         dialog = Settings(self, self.time_source() == 1, self.server,
-                          load_config().get("suffix", "_podpisany"),
+                          saved_suffix(load_config().get("suffix")),
                           self.view.cfg, self.cert or NO_CERT)
         self.probe.stop()  # okno ustawień samo pyta o kartę
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
@@ -1561,6 +1615,12 @@ class Picker(QDialog):
         save_config(ntp=ntp, server=self.server, suffix=suffix,
                     stamp=dialog.stamp.config())
         self.view.load_stamp()
+        language = dialog.language.currentData()
+        if language != load_config().get("lang", "auto"):
+            save_config(lang=language)
+            QMessageBox.information(
+                self, "Język / Language",
+                tr("Język zmieni się po ponownym uruchomieniu programu."))
         save_config(clean=dialog.clean.isChecked(),
                     level=dialog.level.currentData(), tsa=dialog.tsa.text().strip())
         if self.signed is False:
@@ -1568,21 +1628,18 @@ class Picker(QDialog):
         self.time_changed()
 
     def show_help(self):
-        QMessageBox.information(self, "Jak podpisać plik",
-            "1. Włóż czytnik z kartą.\n"
+        QMessageBox.information(self, tr("Jak podpisać plik"),
+            tr("1. Włóż czytnik z kartą.\n"
             "2. Otwórz plik i wybierz stronę.\n"
             "3. Przeciągnij pieczątkę w wybrane miejsce. Rogami zmienisz jej rozmiar.\n"
             "4. Powiększ podgląd: dwa palce, Ctrl + kółko albo suwak. Przesuwaj "
             "dwoma palcami, prawym przyciskiem lub ikoną dłoni.\n"
             "5. „Podpisz dokument” i PIN.\n\n"
-            "Kilka błędnych PIN-ów blokuje kartę.")
+            "Kilka błędnych PIN-ów blokuje kartę."))
 
     def show_about(self):
-        QMessageBox.about(self, "O programie",
-            f"<h3>Podpisz kwalifikowanie (PAdES)</h3>"
-            f"<p>Wersja {VERSION}<br>Autor: {AUTHOR}</p>"
-            "<p>Podpis kwalifikowany plików PDF kartą EuroCert.<br>"
-            "Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>")
+        QMessageBox.about(self, tr("O programie"),
+            tr("<h3>Podpisz kwalifikowanie (PAdES)</h3><p>Wersja {0}<br>Autor: {1}</p><p>Podpis kwalifikowany plików PDF kartą EuroCert.<br>Korzysta z: pyHanko, OpenSC, Poppler, Qt.</p>").format(VERSION, AUTHOR))
 
     # --- wczytywanie w tle ---
     def run(self, key, program, args, done, text=None):
@@ -1622,16 +1679,16 @@ class Picker(QDialog):
             self.stop(key)
         self.path = self.shown = self.paths[self.index]
         number = f" ({self.index + 1}/{len(self.paths)})" if len(self.paths) > 1 else ""
-        self.setWindowTitle("Podpis: " + os.path.basename(self.path) + number)
+        self.setWindowTitle(tr("Podpis: ") + os.path.basename(self.path) + number)
         self.filename.setText(os.path.basename(self.path))
         self.filename.setToolTip(html.escape(self.path))
         self.count, self.signed, self.out = 0, None, None
         self.password, self.locked_file = None, False
         self.view.reset()
-        self.total.setText("z ?")
+        self.total.setText(tr("z {0}").format("?"))
         self.status.clear()
         self.clean.setChecked(False)
-        self.clean.set_sub("sprawdzam podpisy w pliku…")
+        self.clean.set_sub(tr("sprawdzam podpisy w pliku…"))
         self.side.setCurrentIndex(0)
         self.preview.zoom = 1.0
         self.name_changed()
@@ -1644,22 +1701,22 @@ class Picker(QDialog):
     def show_meta(self):
         parts = []
         if len(self.paths) > 1:
-            parts.append(f"Plik {self.index + 1} z {len(self.paths)}")
+            parts.append(tr("Plik {0} z {1}").format(self.index + 1, len(self.paths)))
         try:
             size = os.path.getsize(self.path)
             parts.append(f"{size / 1048576:.1f} MB".replace(".", ",") if size >= 104858
                          else f"{max(size // 1024, 1)} kB")
         except OSError:
             pass
-        parts.append({None: "sprawdzam podpisy…", True: "ma już podpisy",
-                      False: "bez podpisów"}[self.signed])
+        parts.append({None: tr("sprawdzam podpisy…"), True: tr("ma już podpisy"),
+                      False: tr("bez podpisów")}[self.signed])
         if self.password is not None:
-            parts.append("chroniony hasłem")
+            parts.append(tr("chroniony hasłem"))
         self.meta.setText(" · ".join(parts))
 
     def loading(self):
         self.dpi = 0
-        self.view.clear("Trwa wczytywanie podglądu…")
+        self.view.clear(tr("Trwa wczytywanie podglądu…"))
         self.preview.layout_page()
 
     def got_info(self, ok, output):
@@ -1669,22 +1726,22 @@ class Picker(QDialog):
                 self.stop("sig")
                 QTimer.singleShot(0, self.ask_password)
                 return
-            self.view.clear("Nie można wyświetlić tego pliku.")
+            self.view.clear(tr("Nie można wyświetlić tego pliku."))
             return
         self.count = int(pages[0])
         self.pages.blockSignals(True)
         self.pages.setMaximum(self.count)
         self.pages.setValue(self.count)
         self.pages.blockSignals(False)
-        self.total.setText(f"z {self.count}")
+        self.total.setText(tr("z {0}").format(self.count))
         self.render(DPI)
 
     def got_signatures(self, ok, output):
         if "Incorrect password" in output:
             return  # ustali to odblokowanie pliku
         self.signed = "Signature #" in output
-        self.clean.set_sub("niedostępne: plik ma już podpisy" if self.signed
-                           else "autor, tytuł, daty, program")
+        self.clean.set_sub(tr("niedostępne: plik ma już podpisy") if self.signed
+                           else tr("autor, tytuł, daty, program"))
         self.apply_clean_default()
         self.show_meta()
 
@@ -1699,7 +1756,7 @@ class Picker(QDialog):
             image = QImage(base + ".png") if ok else QImage()
             if image.isNull():
                 if self.view.image.isNull():
-                    self.view.clear("Nie można wyświetlić tej strony.")
+                    self.view.clear(tr("Nie można wyświetlić tej strony."))
                 return
             self.dpi = dpi
             self.view.set_image(image, dpi)
@@ -1760,7 +1817,7 @@ class Picker(QDialog):
         self.stage.progress.setVisible(bool(self.jobs))
         self.stage.zoombar.setVisible(bool(self.paths))
         self.stage.open.setVisible(not self.paths or self.locked_file)
-        self.stage.open.setText("Wpisz hasło" if self.locked_file else "Otwórz plik PDF")
+        self.stage.open.setText(tr("Wpisz hasło") if self.locked_file else tr("Otwórz plik PDF"))
         self.stage.hint.setVisible(not done and self.stamp.isChecked()
                                    and not self.view.image.isNull())
         self.stage.place()
@@ -1796,8 +1853,8 @@ class Picker(QDialog):
         cert = self.cert
         if cert is None and usable_certificates(result):
             self.probe.start()
-            QMessageBox.information(self, "Podpis", "Wybierz certyfikat, którym "
-                                    "chcesz podpisać.")
+            QMessageBox.information(self, tr("Podpis"), tr("Wybierz certyfikat, którym "
+                                    "chcesz podpisać."))
             self.chooser.setFocus()
             return False
         if cert is None:
@@ -1806,7 +1863,7 @@ class Picker(QDialog):
             dialog.deleteLater()
             if not found:
                 self.probe.start()
-                self.status.setText("Nie podpisano: brak certyfikatu.")
+                self.status.setText(tr("Nie podpisano: brak certyfikatu."))
                 return False
             result = read_card()
             self.show_card(result)
@@ -1815,8 +1872,8 @@ class Picker(QDialog):
         if cert is None:
             return False
         if cert["expired"] and self.time_source() != 2:
-            QMessageBox.critical(self, "Podpis",
-                                 f"Certyfikat na karcie wygasł {cert['to']}.")
+            QMessageBox.critical(self, tr("Podpis"),
+                                 tr("Certyfikat na karcie wygasł {0}.").format(cert['to']))
             return False
         self.status.clear()
         return True
@@ -1847,7 +1904,7 @@ class Picker(QDialog):
         self.entered, self.options_sent = pin, options
         self.entered_for = cert_key(self.cert)
         self.probe.stop()  # w trakcie podpisu nikt inny nie rozmawia z kartą
-        self.status.setText("Podpisywanie… nie wyjmuj karty.")
+        self.status.setText(tr("Podpisywanie… nie wyjmuj karty."))
         self.process = QProcess(self)
         self.view.setEnabled(False)
         self.update_state()
@@ -1870,7 +1927,7 @@ class Picker(QDialog):
         try:
             result = json.loads(output.strip().splitlines()[-1])
         except (ValueError, IndexError):
-            result = {"error": "other", "text": errors[-600:] or "Brak odpowiedzi."}
+            result = {"error": "other", "text": errors[-600:] or tr("Brak odpowiedzi.")}
         self.view.setEnabled(True)
         self.probe.start()
         if "out" in result:
@@ -1878,32 +1935,31 @@ class Picker(QDialog):
             self.show_result(result["out"])
             return
         self.pin = None  # nigdy nie ponawiamy automatycznie tym samym PIN-em
-        self.status.setText("Nie podpisano.")
+        self.status.setText(tr("Nie podpisano."))
         if result["error"] == "pin":
             self.update_state()
             self.sign(self.options_sent,
-                      "Kilka błędnych prób blokuje kartę. Jeśli nie masz "
-                      "pewności, przerwij.")
+                      tr("Kilka błędnych prób blokuje kartę. Jeśli nie masz "
+                      "pewności, przerwij."))
             return
         if result["error"] == "locked":
             self.locked = True
-            text = ("PIN jest zablokowany. Nie próbuj ponownie, "
-                    "skontaktuj się z EuroCert.")
+            text = (tr("PIN jest zablokowany. Nie próbuj ponownie, "
+                    "skontaktuj się z EuroCert."))
         else:
             text = result["text"]
         self.update_state()
-        QMessageBox.critical(self, "Podpis", text)
+        QMessageBox.critical(self, tr("Podpis"), text)
 
     def show_result(self, out):
         self.shown = self.out = out
         self.view.locked = True
         self.view.update_cursor()
         self.status.clear()
-        self.saved.setText(f"Zapisano jako\n{os.path.basename(out)}\n"
-                           f"w folderze {os.path.dirname(out)}")
+        self.saved.setText(tr("Zapisano jako\n{0}\nw folderze {1}").format(os.path.basename(out), os.path.dirname(out)))
         more = self.index + 1 < len(self.paths)
         self.following.setVisible(more)
-        self.following.setText(f"Następny plik ({self.index + 2} z {len(self.paths)})")
+        self.following.setText(tr("Następny plik ({0} z {1})").format(self.index + 2, len(self.paths)))
         self.side.setCurrentIndex(1)
         if self.password is None:
             self.show_page()
@@ -1914,7 +1970,7 @@ class Picker(QDialog):
 
     def show_unlocked_result(self, copy, result):
         if "error" in result:
-            self.view.clear("Podpisano. Podgląd wyniku niedostępny.")
+            self.view.clear(tr("Podpisano. Podgląd wyniku niedostępny."))
             return
         self.shown = copy
         self.show_page()
@@ -1953,6 +2009,11 @@ def apply_theme(app):
 
 def main():
     app = QApplication(sys.argv[:1])
+    if LANG == "pl":  # przyciski i okna samego Qt
+        translator = QTranslator(app)
+        if translator.load("qtbase_pl", QLibraryInfo.path(
+                QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(translator)
     apply_theme(app)
     paths = [os.path.abspath(p) for p in sys.argv[1:]]
     with tempfile.TemporaryDirectory() as tmp:
