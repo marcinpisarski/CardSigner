@@ -1,3 +1,10 @@
 *.bak*
 __pycache__/
 *.pdf
+
+# makepkg
+packaging/**/src/
+packaging/**/pkg/
+packaging/**/*.pkg.tar.*
+packaging/arch/*/CardSigner/
+packaging/arch/*/OpenSC/

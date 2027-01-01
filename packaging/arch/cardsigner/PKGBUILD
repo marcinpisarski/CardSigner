@@ -1,0 +1,35 @@
+# Maintainer: Marcin Pisarski <https://github.com/marcinpisarski>
+pkgname=cardsigner
+pkgver=1.8.0
+pkgrel=1
+pkgdesc='PAdES signing of PDF files with a smart card (Qt window, KDE menu, terminal)'
+arch=('any')
+url='https://github.com/marcinpisarski/CardSigner'
+license=('GPL-3.0-only')
+depends=(
+  bash ccid fontconfig noto-fonts opensc pcsclite poppler python qt6-svg
+  python-aiohttp python-asn1crypto python-cryptography python-pikepdf
+  python-pillow python-pyhanko python-pyhanko-certvalidator python-pyqt6
+  python-python-pkcs11 python-tzlocal python-fonttools python-uharfbuzz
+)
+optdepends=('opensc-cardos-6282: OpenSC with the fix needed by EuroCert (CardOS 5.3) cards')
+makedepends=('git')
+source=("git+$url.git#commit=f0115dfce696922a15e52c42c81138f6de3588ea")
+sha256sums=('SKIP')  # the commit hash above pins the content
+
+package() {
+  cd CardSigner
+  for f in cardsigner podpisz-pades podpisz-pades-gui podpisz-pades-podglad; do
+    install -Dm755 "bin/$f" "$pkgdir/usr/bin/$f"
+  done
+  # system Python instead of the per-user virtual environment
+  sed -i '1s|.*|#!/usr/bin/python|' "$pkgdir/usr/bin/podpisz-pades-gui" \
+    "$pkgdir/usr/bin/podpisz-pades-podglad"
+
+  install -Dm644 lang/en.json "$pkgdir/usr/share/podpisz-pades/en.json"
+  install -Dm644 -t "$pkgdir/usr/share/podpisz-pades/grafiki" grafiki/*.png
+
+  install -d "$pkgdir/usr/share/kio/servicemenus"
+  sed 's|^Exec=.*/|Exec=/usr/bin/|' kde/podpisz-pades.desktop \
+    > "$pkgdir/usr/share/kio/servicemenus/podpisz-pades.desktop"
+}

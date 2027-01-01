@@ -1,0 +1,45 @@
+# Maintainer: Marcin Pisarski <https://github.com/marcinpisarski>
+# Installs next to the system OpenSC and changes nothing in it.
+# Obsolete once https://github.com/OpenSC/OpenSC/pull/4087 is released.
+pkgname=opensc-cardos-6282
+pkgver=0.27.1
+pkgrel=1
+pkgdesc='OpenSC with the fix for CardOS cards answering 6282 (EuroCert), in /opt'
+arch=('x86_64')
+url='https://github.com/OpenSC/OpenSC/pull/4087'
+license=('LGPL-2.1-or-later')
+depends=(glib2 glibc openssl pcsclite readline zlib)
+makedepends=(git)
+options=(!lto !emptydirs)
+source=("git+https://github.com/OpenSC/OpenSC.git#tag=$pkgver"
+        'cardos-6282.patch')
+# git tag: pinned by the official package's checksum
+sha512sums=('67fca998cd4915ea85db87db1f7d99dc3e4f2d85273bea69edbd7d702882b8a1fbfb19c4dbeaf594271edafd1af8d815f9e487a76bf5361382e7de742711d158'
+            'c28df0f2b4954915181f10d4a3ac8e6dabf1948a53e7a92b23b77b9718802148c0efb7e73abad86519c8792f7f85679d7c073da68ec7e33f829f83df36264a68')
+_prefix=/opt/opensc-cardos-6282
+
+prepare() {
+  cd OpenSC
+  # OpenSSL 4 build fixes, the same ones the official opensc package uses
+  git cherry-pick -n 8ad96adc5fea0cef923a2a679600f3a5c4c5bfce \
+    86c5005b246360f8e0ab1edfac19d568a949bfa1
+  git apply "$srcdir/cardos-6282.patch"
+}
+
+build() {
+  cd OpenSC
+  ./bootstrap
+  ./configure --prefix="$_prefix" --sysconfdir="$_prefix/etc" \
+    --with-completiondir="$_prefix/share/bash-completion" \
+    --disable-doc --disable-man --disable-tests --disable-openpace \
+    --disable-strict --enable-openssl --enable-pcsc --enable-zlib \
+    --enable-readline
+  make
+}
+
+package() {
+  cd OpenSC
+  # keep every file inside the prefix, system p11-kit does not see this module
+  make DESTDIR="$pkgdir" install p11kitdir="$_prefix/share/p11-kit" \
+    CVCDIR="$_prefix/etc/eac/cvc" X509DIR="$_prefix/etc/eac/x509"
+}

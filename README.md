@@ -82,7 +82,27 @@ W PR jest też test jednostkowy. Stan na 01.01.2027: otwarty, czeka na przegląd
 Gdy poprawka trafi do wydania OpenSC dostępnego w dystrybucji, ręczne budowanie
 przestanie być potrzebne (po sprawdzeniu z kartą).
 
-## Instalacja
+## Instalacja z paczek (Arch, CachyOS, Manjaro)
+
+W `packaging/arch/` są dwa przepisy `PKGBUILD`. Nie ma ich (jeszcze) w AUR.
+
+- `cardsigner`: program w `/usr/bin`, z systemowym Pythonem i menu KDE,
+- `opensc-cardos-6282`: **tylko dla kart EuroCert**, OpenSC z poprawką w
+  `/opt/opensc-cardos-6282`, obok systemowego.
+
+Program korzysta z `python-pyhanko`, które jest w AUR, więc najpierw zainstaluj
+je pomocnikiem AUR:
+
+    yay -S --needed python-pyhanko
+    git clone https://github.com/marcinpisarski/CardSigner.git
+    (cd CardSigner/packaging/arch/cardsigner && makepkg -si)
+    (cd CardSigner/packaging/arch/opensc-cardos-6282 && makepkg -si)   # EuroCert
+    sudo systemctl enable --now pcscd.socket
+
+Jeśli wcześniej instalowałeś program przez `install.sh`, kopie w `~/.local/bin`
+mają pierwszeństwo przed paczką; usuń je, gdy chcesz używać paczki.
+
+## Instalacja ręczna
 
 Sprawdzone tylko na CachyOS (Arch). Polecenia dla pozostałych dystrybucji
 nie były uruchamiane; daj znać, jeśli coś nie działa.
@@ -176,7 +196,8 @@ Program szuka modułu PKCS#11 w tej kolejności:
 1. plik wskazany w **Ustawienia → Czytnik i certyfikaty → „Biblioteka karty”**
    (nadpisuje wszystko; puste pole oznacza wybór automatyczny),
 2. OpenSC z poprawką w `~/.local/opensc-eurocert`,
-3. systemowy OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (także
+3. OpenSC z paczki `opensc-cardos-6282` w `/opt`,
+4. systemowy OpenSC: `/usr/lib`, `/usr/lib64`, `/usr/lib/*-linux-gnu` (także
    ich podkatalogi `pkcs11`), `/usr/local/lib`, NixOS.
 
 To samo okno pokazuje, który plik jest teraz używany. Ustawienie zapisuje się w
@@ -298,3 +319,8 @@ Plik `pyhanko.yml` jest potrzebny tylko, jeśli chcesz używać narzędzia
 `pyhanko` bez tego programu. Uzupełnij w nim ścieżkę modułu, etykietę karty
 i identyfikator certyfikatu. Karta nie obsługuje `SHA256-RSA-PKCS`, dlatego
 potrzebne jest `raw-mechanism: true`.
+
+## Licencja
+
+Program: [GPL-3.0](LICENSE). Łatka `opensc/cardos-6282.patch` to kod OpenSC i
+pozostaje na jego licencji, LGPL-2.1-or-later.

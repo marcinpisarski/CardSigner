@@ -1,0 +1,22 @@
+pkgbase = opensc-cardos-6282
+	pkgdesc = OpenSC with the fix for CardOS cards answering 6282 (EuroCert), in /opt
+	pkgver = 0.27.1
+	pkgrel = 1
+	url = https://github.com/OpenSC/OpenSC/pull/4087
+	arch = x86_64
+	license = LGPL-2.1-or-later
+	makedepends = git
+	depends = glib2
+	depends = glibc
+	depends = openssl
+	depends = pcsclite
+	depends = readline
+	depends = zlib
+	options = !lto
+	options = !emptydirs
+	source = git+https://github.com/OpenSC/OpenSC.git#tag=0.27.1
+	source = cardos-6282.patch
+	sha512sums = 67fca998cd4915ea85db87db1f7d99dc3e4f2d85273bea69edbd7d702882b8a1fbfb19c4dbeaf594271edafd1af8d815f9e487a76bf5361382e7de742711d158
+	sha512sums = c28df0f2b4954915181f10d4a3ac8e6dabf1948a53e7a92b23b77b9718802148c0efb7e73abad86519c8792f7f85679d7c073da68ec7e33f829f83df36264a68
+
+pkgname = opensc-cardos-6282
